@@ -11,6 +11,20 @@ The art in this repo was made with AI tools. The code is written by hand (and wi
 
 Each image has a sidecar `.json` with its prompt and model.
 
+## Sound effects
+
+`assets/sfx/*.mp3` come from [freesound.org](https://freesound.org). All are CC0 (public domain, no credit needed). We use the freesound MP3 previews.
+
+| File | Sound |
+|---|---|
+| `pistol.mp3` | [Pistol Shot](https://freesound.org/s/163456/) by LeMudCrab |
+| `mg3.mp3` | [Classic Gunshot](https://freesound.org/s/165390/) by ShawnyBoy |
+| `hit.mp3` | [Bullet Blood 4](https://freesound.org/s/138481/) by JustInvoke |
+| `zombie_die.mp3` | [Zombie 3](https://freesound.org/s/163446/) by Under7dude |
+| `hurt.mp3` | [Man getting hit](https://freesound.org/s/163441/) by Under7dude |
+| `pickup.mp3` | [energy](https://freesound.org/s/146727/) by Leszek_Szary |
+| `game_over.mp3` | [game over](https://freesound.org/s/133283/) by Leszek_Szary |
+
 ## Terms
 
 - The MIT license covers these files only as far as the author holds rights in them.

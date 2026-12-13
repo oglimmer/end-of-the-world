@@ -27,7 +27,7 @@ jobs:
         run: |
           mkdir -p _site/assets
           cp index.html _site/
-          cp -r assets/models assets/textures _site/assets/
+          cp -r assets/models assets/textures assets/sfx _site/assets/
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v4
         with:

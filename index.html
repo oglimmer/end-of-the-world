@@ -264,6 +264,21 @@ function spawnEnemy(at = null, size = 1) {
   enemies.push({ mesh: holder, mats, mixer, arms, size, hp: size === 1 ? ENEMY_HP : ENEMY_HP / SPLIT_INTO, flash: 0 });
 }
 
+// --- sound: Web Audio, so fast MG3 fire can overlap without lag ---
+const audio = new AudioContext(), sfx = {};
+for (const n of ['pistol', 'mg3', 'hit', 'zombie_die', 'hurt', 'pickup', 'game_over'])
+  fetch(`assets/sfx/${n}.mp3`).then(r => r.arrayBuffer()).then(b => audio.decodeAudioData(b)).then(buf => sfx[n] = buf).catch(() => {});
+// browsers keep audio muted until the first click / key / tap
+for (const ev of ['pointerdown', 'keydown', 'touchstart']) addEventListener(ev, () => audio.resume(), { once: true });
+function play(name, vol = 1, maxLen) {
+  if (!sfx[name]) return;
+  const src = audio.createBufferSource(), gain = audio.createGain();
+  src.buffer = sfx[name]; gain.gain.value = vol;
+  src.connect(gain).connect(audio.destination);
+  src.start(0, 0, maxLen);
+}
+let hurtCooldown = 0;
+
 const weapon = () => (mg3Time > 0 ? MG3 : PISTOL);
 const bulletMats = new Map([PISTOL, MG3].map(w => [w, new THREE.MeshBasicMaterial({ color: w.color })]));
 function shoot() {
@@ -272,6 +287,8 @@ function shoot() {
   muzzle.getWorldPosition(mesh.position);
   scene.add(mesh);
   bullets.push({ mesh, vel: aim.clone().multiplyScalar(BULLET_SPEED), life: BULLET_LIFE, dmg: w.dmg() });
+  if (w === MG3) play('mg3', 0.35, 0.15); // cut short: 20 shots a second would pile up
+  else play('pistol', 0.6);
 }
 
 // --- input: gamepad (left stick move, right stick aim, right stick pushed = auto fire) + mouse/keyboard fallback ---
@@ -409,6 +426,7 @@ function update(dt) {
   }
 
   fireCooldown -= dt;
+  hurtCooldown -= dt;
   if (input.fire && fireCooldown <= 0) { shoot(); fireCooldown = 1 / weapon().rate; }
   mg3Time = Math.max(0, mg3Time - dt);
   pistol.visible = mg3Time === 0;
@@ -426,7 +444,7 @@ function update(dt) {
     m.rotation.y += dt * 1.5;
     m.position.y = 0.4 + Math.sin(elapsed * 3 + i) * 0.1;
     const d2 = (m.position.x - player.position.x) ** 2 + (m.position.z - player.position.z) ** 2;
-    if (d2 < 1) { mg3Time = MG3.time; scene.remove(m); pickups.splice(i, 1); }
+    if (d2 < 1) { mg3Time = MG3.time; play('pickup'); scene.remove(m); pickups.splice(i, 1); }
     else if (d2 > (spawnRadius * 2) ** 2) { scene.remove(m); pickups.splice(i, 1); } // left far behind
   }
 
@@ -442,7 +460,7 @@ function update(dt) {
     for (const e of enemies) {
       const p = e.mesh.position, q = b.mesh.position;
       if (e.hp > 0 && (p.x - q.x) ** 2 + (p.z - q.z) ** 2 < (ENEMY_RADIUS * e.size) ** 2) {
-        e.hp -= b.dmg; e.flash = 0.08; hit = true; break;
+        e.hp -= b.dmg; e.flash = 0.08; hit = true; play('hit', 0.5); break;
       }
     }
     if (hit || b.life <= 0) { scene.remove(b.mesh); bullets.splice(i, 1); }
@@ -453,6 +471,7 @@ function update(dt) {
     if (e.hp <= 0) {
       enemies.splice(i, 1);
       kills++;
+      play('zombie_die', e.size === 1 ? 0.8 : 0.4);
       if (e.size === 1) {
         // split: 3 small ones in a ring around where the big one stood
         scene.remove(e.mesh); e.mats.forEach(m => m.dispose());
@@ -473,7 +492,7 @@ function update(dt) {
     const to = player.position.clone().sub(e.mesh.position).setY(0);
     const d = to.length();
     if (d > 0.3 + 0.5 * e.size) e.mesh.position.addScaledVector(to.normalize(), ENEMY_SPEED * dt);
-    else hp -= ENEMY_TOUCH_DPS * dt;
+    else { hp -= ENEMY_TOUCH_DPS * dt; if (hurtCooldown <= 0) { play('hurt'); hurtCooldown = 0.6; } }
     e.mesh.rotation.y = Math.atan2(player.position.x - e.mesh.position.x, player.position.z - e.mesh.position.z);
     e.mixer?.update(dt);
     if (e.arms.length) {
@@ -484,7 +503,7 @@ function update(dt) {
     for (const m of e.mats) m.emissive.setScalar(e.flash > 0 ? 0.8 : 0);
   }
 
-  if (hp <= 0) { dead = true; msg.innerHTML = `You died. Kills: ${kills}<br><small>Press A, click or tap to restart</small>`; }
+  if (hp <= 0) { dead = true; play('game_over'); msg.innerHTML = `You died. Kills: ${kills}<br><small>Press A, click or tap to restart</small>`; }
   return input;
 }
 
