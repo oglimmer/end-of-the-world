@@ -9,7 +9,7 @@ The art in this repo was made with AI tools. The code is written by hand (and wi
 | `assets/raw/*.glb` | Tripo3D API v3 (model `v3.1-20260211`; rig and animations by Tripo) | Image-to-3D from the concept images, paid API credits |
 | `assets/models/*.glb` | Tripo3D output, then `pipeline/optimize.ts` | Simplified mesh, smaller textures |
 
-Every generation is logged in `pipeline/costs.csv`. Each image has a sidecar `.json` with its prompt and model.
+Each image has a sidecar `.json` with its prompt and model.
 
 ## Terms
 
