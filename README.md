@@ -20,6 +20,9 @@ Open <http://localhost:8765>.
 
 - Big zombies split into 3 small ones. Small ones leave a corpse.
 - Walk over an **MG3** box: a machine gun for 30 seconds.
+- Movement accelerates and brakes, with gradual body turns and a smooth follow camera. A light stick push walks slowly; aiming stays immediate. Animation pace follows movement speed, including backpedaling.
+
+Run the movement checks with `npm test`. Speed, acceleration, braking and turn rates are tuned near the top of `index.html`; the shared motion helpers live in `movement.js`.
 
 ## Make assets
 

@@ -29,9 +29,12 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
 import { clone as cloneSkinned } from 'three/addons/utils/SkeletonUtils.js';
 import { OutlineEffect } from 'three/addons/effects/OutlineEffect.js';
+import { moveTowardsVelocity, turnTowards, stickInput } from './movement.js';
 
 // --- tuning ---
 const PLAYER_SPEED = 6, PLAYER_HP = 100;
+const PLAYER_ACCEL = 36, PLAYER_BRAKE = 48, PLAYER_TURN = 12; // quick footing, with a little weight
+const ENEMY_ACCEL = 12, ENEMY_TURN = 4;
 const BULLET_SPEED = 30, BULLET_LIFE = 1, FIRE_RATE = 8; // shots per second
 const ENEMY_HP = 20, ENEMY_SPEED = 3, ENEMY_TOUCH_DPS = 20, ENEMY_RADIUS = 0.55;
 const SPLIT_INTO = 3, MAX_CORPSES = 80; // a big zombie splits into 3 half-size ones with 1/3 HP
@@ -73,6 +76,7 @@ scene.add(ground);
 
 // fixed isometric angle; camera only translates to follow the player
 const CAM_OFFSET = new THREE.Vector3(20, 20, 20);
+const cameraTarget = new THREE.Vector3();
 const camera = new THREE.OrthographicCamera();
 const SIN_ELEV = CAM_OFFSET.y / CAM_OFFSET.length();
 let spawnRadius = 0;
@@ -155,13 +159,16 @@ for (let n = 0; n < 160; n++) {
 
 // --- player ---
 const player = new THREE.Group();
-let playerMixer = null, idleAction = null, runAction = null;
+let playerMixer = null, idleAction = null, runAction = null, runWeight = 0;
+const playerVelocity = new THREE.Vector3(), targetVelocity = new THREE.Vector3();
 if (survivorModel) {
   player.add(survivorModel);
   if (survivorModel.animations.length) {
     playerMixer = new THREE.AnimationMixer(survivorModel);
     idleAction = playerMixer.clipAction(clip(survivorModel.animations, 'idle')).play();
     runAction = playerMixer.clipAction(clip(survivorModel.animations, 'run'));
+    if (runAction === idleAction) runAction = null;
+    else runAction.setEffectiveWeight(0).play();
   }
 } else {
   const body = new THREE.Mesh(new THREE.CapsuleGeometry(0.4, 0.8), toon(0x5a8a3a));
@@ -201,7 +208,7 @@ gun.position.set(-0.3, 0.8, 0.35); // fallback when there is no hand bone
 player.add(gun);
 const gunArm = survivorModel ? arm(survivorModel, 'R') : null;
 scene.add(player);
-let hp, kills, aim, fireCooldown, dead, running = false, mg3Time = 0, pickupTimer = PICKUP_EVERY[0];
+let hp, kills, aim, fireCooldown, dead, mg3Time = 0, pickupTimer = PICKUP_EVERY[0];
 
 // --- pools ---
 const bullets = [], enemies = [], corpses = [], pickups = [];
@@ -234,6 +241,17 @@ function reset() {
   bullets.length = enemies.length = corpses.length = pickups.length = 0;
   hp = PLAYER_HP; kills = 0; aim = new THREE.Vector3(0, 0, -1); fireCooldown = 0; dead = false; mg3Time = 0;
   player.position.set(0, 0, 0);
+  playerVelocity.set(0, 0, 0);
+  player.rotation.set(0, Math.PI, 0);
+  gun.rotation.set(0, 0, 0);
+  runWeight = 0;
+  idleAction?.setEffectiveWeight(1);
+  runAction?.setEffectiveWeight(0);
+  cameraTarget.copy(player.position);
+  camera.position.copy(cameraTarget).add(CAM_OFFSET);
+  camera.lookAt(cameraTarget);
+  spawnTimer = elapsed = hurtCooldown = 0;
+  pickupTimer = PICKUP_EVERY[0];
   msg.textContent = '';
 }
 
@@ -261,7 +279,8 @@ function spawnEnemy(at = null, size = 1) {
   scene.add(holder);
   const mats = [];
   holder.traverse(o => { if (o.isMesh) mats.push(o.material); });
-  enemies.push({ mesh: holder, mats, mixer, arms, size, hp: size === 1 ? ENEMY_HP : ENEMY_HP / SPLIT_INTO, flash: 0 });
+  holder.rotation.y = Math.atan2(player.position.x - holder.position.x, player.position.z - holder.position.z);
+  enemies.push({ mesh: holder, mats, mixer, arms, size, velocity: new THREE.Vector3(), hp: size === 1 ? ENEMY_HP : ENEMY_HP / SPLIT_INTO, flash: 0 });
 }
 
 // --- sound: Web Audio, so fast MG3 fire can overlap without lag ---
@@ -343,8 +362,15 @@ const touchEnd = e => {
 addEventListener('touchend', touchEnd);
 addEventListener('touchcancel', touchEnd);
 
-const DEAD = 0.2;
-const stick = (x, y) => Math.hypot(x, y) > DEAD ? [x, y] : [0, 0];
+// Releasing focus must not leave the survivor walking or firing by itself.
+function clearInput() {
+  for (const key in keys) delete keys[key];
+  mouseDown = false;
+  for (const side in touchSticks) { delete touchSticks[side]; knob(side, null); }
+}
+addEventListener('blur', clearInput);
+addEventListener('visibilitychange', () => { if (document.hidden) clearInput(); });
+const stick = stickInput;
 
 function readInput() {
   let move = new THREE.Vector3(), aimDir = null, fire = false, pad = null;
@@ -398,12 +424,15 @@ function updateEmbers(dt, t) {
 }
 reset();
 
-function setRunning(r) {
-  if (r === running || !runAction) return;
-  running = r;
-  const [from, to] = r ? [idleAction, runAction] : [runAction, idleAction];
-  to.reset().play();
-  from.crossFadeTo(to, 0.15, false);
+function updateLocomotion(speed, dt) {
+  if (!runAction) return;
+  const ratio = speed / PLAYER_SPEED;
+  runWeight = THREE.MathUtils.damp(runWeight, Math.min(1, ratio * 3), 18, dt);
+  idleAction.setEffectiveWeight(1 - runWeight);
+  runAction.setEffectiveWeight(runWeight);
+  // Keep the gait phase through direction changes; reverse it for backpedaling.
+  const forwardSpeed = playerVelocity.x * Math.sin(player.rotation.y) + playerVelocity.z * Math.cos(player.rotation.y);
+  runAction.setEffectiveTimeScale(Math.max(0.1, ratio) * (forwardSpeed < -0.1 ? -1 : 1));
 }
 
 function update(dt) {
@@ -411,13 +440,17 @@ function update(dt) {
   elapsed += dt;
   if (dead) return input;
 
-  player.position.addScaledVector(input.move, PLAYER_SPEED * dt);
-  setRunning(input.move.lengthSq() > 0.01);
-  playerMixer?.update(dt);
+  targetVelocity.copy(input.move).multiplyScalar(PLAYER_SPEED);
+  const braking = targetVelocity.lengthSq() < playerVelocity.lengthSq() || targetVelocity.dot(playerVelocity) < 0;
+  moveTowardsVelocity(player.position, playerVelocity, targetVelocity, braking ? PLAYER_BRAKE : PLAYER_ACCEL, dt);
   // no aim input: look where you walk
-  const look = input.aimDir ?? input.move;
+  const look = input.aimDir ?? playerVelocity;
   if (look.lengthSq() > 1e-4) aim.copy(look).normalize();
-  player.rotation.y = Math.atan2(aim.x, aim.z);
+  player.rotation.y = turnTowards(player.rotation.y, Math.atan2(aim.x, aim.z), PLAYER_TURN * dt);
+  updateLocomotion(playerVelocity.length(), dt);
+  playerMixer?.update(dt);
+  // Aim stays immediate even while the body finishes turning.
+  gun.rotation.y = Math.atan2(aim.x, aim.z) - player.rotation.y;
   if (gunArm) {
     // right arm straight out along the aim, gun in the hand
     pointBone(gunArm[0], gunArm[1], aim);
@@ -491,10 +524,14 @@ function update(dt) {
     }
     const to = player.position.clone().sub(e.mesh.position).setY(0);
     const d = to.length();
-    if (d > 0.3 + 0.5 * e.size) e.mesh.position.addScaledVector(to.normalize(), ENEMY_SPEED * dt);
-    else { hp -= ENEMY_TOUCH_DPS * dt; if (hurtCooldown <= 0) { play('hurt'); hurtCooldown = 0.6; } }
-    e.mesh.rotation.y = Math.atan2(player.position.x - e.mesh.position.x, player.position.z - e.mesh.position.z);
-    e.mixer?.update(dt);
+    const contact = 0.3 + 0.5 * e.size;
+    // Arrive gently rather than overshooting the player and vibrating in place.
+    const speed = Math.min(ENEMY_SPEED, Math.max(0, d - contact) * 8);
+    targetVelocity.copy(to).multiplyScalar(d > 0 ? speed / d : 0);
+    moveTowardsVelocity(e.mesh.position, e.velocity, targetVelocity, ENEMY_ACCEL, dt);
+    if (d <= contact + 0.05) { hp -= ENEMY_TOUCH_DPS * dt; if (hurtCooldown <= 0) { play('hurt'); hurtCooldown = 0.6; } }
+    if (d > 1e-4) e.mesh.rotation.y = turnTowards(e.mesh.rotation.y, Math.atan2(to.x, to.z), ENEMY_TURN * dt);
+    e.mixer?.update(dt * e.velocity.length() / (ENEMY_SPEED * e.size));
     if (e.arms.length) {
       const fwd = _b.set(Math.sin(e.mesh.rotation.y), -0.15, Math.cos(e.mesh.rotation.y)).normalize().clone();
       for (const [up, fore, hand] of e.arms) { pointBone(up, fore, fwd); pointBone(fore, hand, fwd); }
@@ -511,8 +548,9 @@ function frame() {
   const dt = Math.min(clock.getDelta(), 0.05);
   const input = update(dt);
   updateEmbers(dt, elapsed);
-  camera.position.copy(player.position).add(CAM_OFFSET);
-  camera.lookAt(player.position);
+  cameraTarget.lerp(player.position, 1 - Math.exp(-12 * dt));
+  camera.position.copy(cameraTarget).add(CAM_OFFSET);
+  camera.lookAt(cameraTarget);
   hud.textContent = `HP ${Math.max(0, Math.ceil(hp))}   Kills ${kills}   ${mg3Time > 0 ? `MG3 ${Math.ceil(mg3Time)}s   ` : ''}${input.pad ? '🎮 ' + input.pad.id.slice(0, 30) : touchUsed ? '' : 'No controller (press a button) — WASD + mouse or touch works'}`;
   outline.render(scene, camera);
   requestAnimationFrame(frame);
