@@ -1,0 +1,7 @@
+id: tire_stack
+refs: [assets/concept/style/overview.png]
+prompt: >-
+  Generate one square 1:1 image. Cute comic-style 3D render of a stack of three old black car tires, slightly tilted, same style as the reference image.
+  One object only, isolated on a neutral light grey background, 3/4 view from the front left, full object in frame.
+  Chunky rounded toy-like shapes, flat cel shading, bold colors, soft studio light, no shadows, no text, no logos.
+budget_tris: 4000

@@ -1,0 +1,7 @@
+id: tex/ground
+refs: [assets/concept/style/overview.png]
+prompt: >-
+  Seamless tileable texture, straight top-down view, flat even lighting, no perspective: cracked dark grey asphalt road surface
+  with a few thin glowing orange lava cracks, small pebbles, faded patches, a few tiny tufts of weeds, same cute comic style and colors as the reference image.
+  Hand-painted stylized look, no objects, no shadows, no road markings, no text. The pattern must tile without visible seams.
+size: 2K

@@ -1,0 +1,12 @@
+id: survivor
+refs: [assets/concept/style/overview.png]
+prompt: >-
+  Generate one square 1:1 image. Cute comic-style chibi 3D character, the survivor from the reference image, same style as the reference image:
+  big round head, short body, tan baseball cap, brown hair, green hoodie, brown shorts, brown boots, small backpack, empty hands.
+  One character only, isolated on a neutral light grey background, front view, standing in an A-pose with arms slightly away from the body, full body in frame.
+  Chunky rounded toy-like shapes, flat cel shading, bold colors, soft studio light, no shadows, no weapon, no text, no logos.
+rig:
+  animations:
+    - preset:biped:idle
+    - preset:biped:run
+budget_tris: 8000

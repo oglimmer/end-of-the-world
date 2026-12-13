@@ -1,0 +1,11 @@
+{
+  "id": "survivor",
+  "prompt": "Generate one square 1:1 image. Cute comic-style chibi 3D character, the survivor from the reference image, same style as the reference image: big round head, short body, tan baseball cap, brown hair, green hoodie, brown shorts, brown boots, small backpack, empty hands. One character only, isolated on a neutral light grey background, front view, standing in an A-pose with arms slightly away from the body, full body in frame. Chunky rounded toy-like shapes, flat cel shading, bold colors, soft studio light, no shadows, no weapon, no text, no logos.",
+  "refs": [
+    "assets/concept/style/overview.png"
+  ],
+  "model": "dola-seedream-5-5-261028",
+  "seed": null,
+  "size": "2K",
+  "createdAt": "2026-12-12T21:56:28.998Z"
+}

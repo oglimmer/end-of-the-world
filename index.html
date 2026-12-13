@@ -1,0 +1,453 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>End of the World</title>
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #2a1a14; font-family: system-ui, sans-serif; }
+  #hud { position: fixed; top: 10px; left: 12px; color: #fff3e0; font: bold 18px system-ui; text-shadow: 2px 2px 0 #000; pointer-events: none; }
+  #msg { position: fixed; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; color: #fff; font: bold 36px system-ui; text-shadow: 3px 3px 0 #000; text-align: center; pointer-events: none; }
+</style>
+<script type="importmap">{ "imports": {
+  "three": "https://unpkg.com/three@0.170.0/build/three.module.js",
+  "three/addons/": "https://unpkg.com/three@0.170.0/examples/jsm/"
+} }</script>
+</head>
+<body>
+<div id="hud"></div>
+<div id="msg">Loading…</div>
+<script type="module">
+import * as THREE from 'three';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
+import { clone as cloneSkinned } from 'three/addons/utils/SkeletonUtils.js';
+import { OutlineEffect } from 'three/addons/effects/OutlineEffect.js';
+
+// --- tuning ---
+const PLAYER_SPEED = 6, PLAYER_HP = 100;
+const BULLET_SPEED = 30, BULLET_LIFE = 1, FIRE_RATE = 8; // shots per second
+const ENEMY_HP = 20, ENEMY_SPEED = 3, ENEMY_TOUCH_DPS = 20, ENEMY_RADIUS = 0.55;
+const SPLIT_INTO = 3, MAX_CORPSES = 80; // a big zombie splits into 3 half-size ones with 1/3 HP
+const VIEW_H = 14; // world units visible vertically
+const roll = (min, max) => min + Math.floor(Math.random() * (max - min + 1));
+const PISTOL = { rate: FIRE_RATE, dmg: () => roll(2, 4), color: 0xffe066 };
+const MG3 = { rate: 20, dmg: () => roll(5, 7), color: 0xff7a30, time: 30 }; // picked up from MG3 boxes
+const PICKUP_EVERY = [15, 25], MAX_PICKUPS = 2; // seconds between boxes; boxes on the map at once
+
+// --- comic look: toon shading (3 light steps) + black outlines ---
+const steps = new Uint8Array([90, 180, 255]);
+const gradientMap = new THREE.DataTexture(steps, 3, 1, THREE.RedFormat);
+gradientMap.minFilter = gradientMap.magFilter = THREE.NearestFilter;
+gradientMap.needsUpdate = true;
+const toon = (color, extra = {}) => new THREE.MeshToonMaterial({ color, gradientMap, ...extra });
+
+const renderer = new THREE.WebGLRenderer({ antialias: true });
+renderer.setPixelRatio(devicePixelRatio);
+document.body.appendChild(renderer.domElement);
+const outline = new OutlineEffect(renderer, { defaultThickness: 0.004, defaultColor: [0.08, 0.05, 0.05] });
+const scene = new THREE.Scene();
+// orange end-of-the-world haze: the top of the screen is farther from the camera, so it fades into it
+scene.background = new THREE.Color(0xd9784a);
+scene.fog = new THREE.Fog(0xd9784a, 30, 58);
+scene.add(new THREE.HemisphereLight(0xfff4e8, 0x6a5a55, 1.6));
+const sun = new THREE.DirectionalLight(0xffe2c0, 1.8);
+sun.position.set(-6, 10, 4);
+scene.add(sun);
+
+const groundTex = new THREE.TextureLoader().load('assets/textures/ground.jpg');
+groundTex.wrapS = groundTex.wrapT = THREE.MirroredRepeatWrapping; // mirroring hides the tile seams
+groundTex.repeat.set(50, 50); // one tile ≈ 8 world units
+groundTex.colorSpace = THREE.SRGBColorSpace;
+groundTex.anisotropy = 8;
+const ground = new THREE.Mesh(new THREE.PlaneGeometry(400, 400), new THREE.MeshBasicMaterial({ map: groundTex }));
+ground.rotation.x = -Math.PI / 2;
+ground.userData.outlineParameters = { visible: false };
+scene.add(ground);
+
+// fixed isometric angle; camera only translates to follow the player
+const CAM_OFFSET = new THREE.Vector3(20, 20, 20);
+const camera = new THREE.OrthographicCamera();
+const SIN_ELEV = CAM_OFFSET.y / CAM_OFFSET.length();
+let spawnRadius = 0;
+function resize() {
+  const a = innerWidth / innerHeight;
+  Object.assign(camera, { left: -VIEW_H * a / 2, right: VIEW_H * a / 2, top: VIEW_H / 2, bottom: -VIEW_H / 2, near: 0.1, far: 200 });
+  camera.updateProjectionMatrix();
+  renderer.setSize(innerWidth, innerHeight);
+  // ground footprint of the view is stretched by 1/sin(elevation) vertically
+  spawnRadius = Math.hypot(VIEW_H * a / 2, VIEW_H / 2 / SIN_ELEV) + 2;
+}
+addEventListener('resize', resize);
+resize();
+
+// screen "up" on the stick = world (-1,0,-1) for this camera; rotate stick input by 45°
+const C = Math.SQRT1_2;
+const screenToWorld = (x, y) => new THREE.Vector3((x + y) * C, 0, (y - x) * C);
+
+// --- models (Tripo GLBs); a missing model falls back to a primitive ---
+const loader = new GLTFLoader().setMeshoptDecoder(MeshoptDecoder);
+async function loadModel(id, height) {
+  try {
+    const gltf = await loader.loadAsync(`assets/models/${id}.glb`);
+    const root = gltf.scene;
+    root.traverse(o => {
+      if (!o.isMesh) return;
+      o.material = toon(0xffffff, { map: o.material.map ?? null });
+      if (o.isSkinnedMesh) o.frustumCulled = false; // skinned bounds don't follow the animation
+    });
+    const box = new THREE.Box3().setFromObject(root);
+    root.scale.setScalar(height / (box.max.y - box.min.y));
+    root.position.y = -box.min.y * root.scale.y;
+    root.rotation.y = -Math.PI / 2; // Tripo characters face +X; the game uses +Z as forward
+    const wrap = new THREE.Group(); // wrap keeps scale/offset when the caller moves or clones it
+    wrap.add(root);
+    wrap.animations = gltf.animations;
+    return wrap;
+  } catch (e) {
+    console.warn(`model ${id} not loaded, using a primitive`, e);
+    return null;
+  }
+}
+// Overrides an animated bone after mixer.update(): turns it so bone→child points along `dir` (world).
+const _q = new THREE.Quaternion(), _wq = new THREE.Quaternion(), _pq = new THREE.Quaternion(), _a = new THREE.Vector3(), _b = new THREE.Vector3();
+function pointBone(bone, child, dir) {
+  bone.updateWorldMatrix(true, true);
+  const from = child.getWorldPosition(_a).sub(bone.getWorldPosition(_b)).normalize();
+  _q.setFromUnitVectors(from, dir);
+  bone.getWorldQuaternion(_wq);
+  bone.parent.getWorldQuaternion(_pq);
+  bone.quaternion.copy(_pq.invert().multiply(_q.multiply(_wq)));
+}
+const arm = (root, side) => ['Upperarm', 'Forearm', 'Hand'].map(n => root.getObjectByName(`${side}_${n}`));
+const clip = (clips, name) => clips.find(c => c.name.toLowerCase().includes(name)) ?? clips[0];
+const [survivorModel, zombieModel] = await Promise.all([loadModel('survivor', 1.6), loadModel('zombie', 1.5)]);
+
+// end-of-the-world props (Tripo models), scattered with a fixed seed so the map is always the same.
+// A missing model falls back to a simple shape.
+const PROPS = [ // id, height in world units, weight, fallback [geometry, color, y]
+  ['car', 1.3, 1, [new THREE.BoxGeometry(1.6, 1.2, 3), 0xb0623a, 0.6]],
+  ['barricade', 1.0, 3, [new THREE.BoxGeometry(1.6, 0.9, 0.2), 0xe0b030, 0.45]],
+  ['fire_barrel', 1.1, 2, [new THREE.CylinderGeometry(0.4, 0.4, 1.1, 12), 0xa8432f, 0.55]],
+  ['tire_stack', 0.8, 3, [new THREE.CylinderGeometry(0.5, 0.5, 0.8, 12), 0x2a2a2a, 0.4]],
+  ['street_lamp', 3.0, 1, [new THREE.CylinderGeometry(0.1, 0.1, 3, 8), 0x555555, 1.5]],
+  ['crates', 1.3, 3, [new THREE.BoxGeometry(1, 1.3, 1), 0xb07a45, 0.65]],
+];
+const propModels = await Promise.all(PROPS.map(([id, h]) => loadModel(id, h)));
+const propBag = PROPS.flatMap(([, , w], i) => Array(w).fill(i));
+let seed = 7;
+const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+for (let n = 0; n < 160; n++) {
+  const i = propBag[Math.floor(rnd() * propBag.length)];
+  const [, , , [geo, color, y]] = PROPS[i];
+  const m = propModels[i] ? propModels[i].clone() : new THREE.Mesh(geo, toon(color));
+  m.position.set((rnd() - 0.5) * 200, propModels[i] ? 0 : y, (rnd() - 0.5) * 200);
+  m.rotation.y = rnd() * Math.PI * 2;
+  if (m.position.length() > 6) scene.add(m); // keep the start clear
+}
+
+// --- player ---
+const player = new THREE.Group();
+let playerMixer = null, idleAction = null, runAction = null;
+if (survivorModel) {
+  player.add(survivorModel);
+  if (survivorModel.animations.length) {
+    playerMixer = new THREE.AnimationMixer(survivorModel);
+    idleAction = playerMixer.clipAction(clip(survivorModel.animations, 'idle')).play();
+    runAction = playerMixer.clipAction(clip(survivorModel.animations, 'run'));
+  }
+} else {
+  const body = new THREE.Mesh(new THREE.CapsuleGeometry(0.4, 0.8), toon(0x5a8a3a));
+  body.position.y = 0.8;
+  player.add(body);
+}
+// chunky toy pistol; its origin is the grip, so it sits in the hand
+const gun = new THREE.Group();
+const gunBody = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.12, 0.32), toon(0x3a3a3a));
+gunBody.position.set(0, 0.05, 0.1);
+const barrel = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.035, 0.18, 10), toon(0x222222));
+barrel.rotation.x = Math.PI / 2;
+barrel.position.set(0, 0.07, 0.33);
+const grip = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.16, 0.08), toon(0xc0662f));
+grip.rotation.x = 0.3;
+grip.position.set(0, -0.04, 0);
+const muzzle = new THREE.Object3D();
+muzzle.position.set(0, 0.07, 0.45);
+const pistol = new THREE.Group();
+pistol.add(gunBody, barrel, grip);
+// MG3: long olive machine gun with an ammo box
+const mg = new THREE.Group();
+for (const [w, h, d, x, y, z, c] of [
+  [0.1, 0.13, 0.75, 0, 0.06, 0.2, 0x4f5a34],   // body
+  [0.05, 0.05, 0.45, 0, 0.07, 0.78, 0x222222], // barrel
+  [0.08, 0.12, 0.3, 0, 0.03, -0.3, 0x4f5a34],  // stock
+  [0.14, 0.14, 0.16, -0.1, -0.03, 0.15, 0x7a6a3a], // ammo box
+  [0.07, 0.16, 0.07, 0, -0.04, 0, 0x2b2b2b],   // grip
+]) {
+  const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), toon(c));
+  m.position.set(x, y, z);
+  mg.add(m);
+}
+mg.visible = false;
+gun.add(pistol, mg, muzzle);
+gun.position.set(-0.3, 0.8, 0.35); // fallback when there is no hand bone
+player.add(gun);
+const gunArm = survivorModel ? arm(survivorModel, 'R') : null;
+scene.add(player);
+let hp, kills, aim, fireCooldown, dead, running = false, mg3Time = 0, pickupTimer = PICKUP_EVERY[0];
+
+// --- pools ---
+const bullets = [], enemies = [], corpses = [], pickups = [];
+
+// MG3 box: olive crate with "MG3" painted on it
+const mgLabel = document.createElement('canvas');
+mgLabel.width = 128; mgLabel.height = 64;
+{
+  const g = mgLabel.getContext('2d');
+  g.fillStyle = '#5b6b3a'; g.fillRect(0, 0, 128, 64);
+  g.fillStyle = '#ffd23f'; g.font = 'bold 40px system-ui'; g.textAlign = 'center'; g.textBaseline = 'middle';
+  g.fillText('MG3', 64, 34);
+}
+const mgLabelTex = new THREE.CanvasTexture(mgLabel);
+mgLabelTex.colorSpace = THREE.SRGBColorSpace;
+const boxGeo = new THREE.BoxGeometry(1, 0.5, 0.6);
+const boxSide = toon(0xffffff, { map: mgLabelTex }), boxPlain = toon(0x5b6b3a);
+function spawnPickup() {
+  const mesh = new THREE.Mesh(boxGeo, [boxPlain, boxPlain, boxPlain, boxPlain, boxSide, boxSide]);
+  const a = Math.random() * Math.PI * 2, r = 6 + Math.random() * 8; // on screen, not on top of the player
+  mesh.position.set(player.position.x + Math.cos(a) * r, 0.4, player.position.z + Math.sin(a) * r);
+  scene.add(mesh);
+  pickups.push({ mesh });
+}
+const bulletGeo = new THREE.SphereGeometry(0.12);
+const enemyGeo = new THREE.BoxGeometry(0.9, 1.4, 0.9);
+
+function reset() {
+  for (const o of [...bullets, ...enemies, ...corpses, ...pickups]) scene.remove(o.mesh);
+  bullets.length = enemies.length = corpses.length = pickups.length = 0;
+  hp = PLAYER_HP; kills = 0; aim = new THREE.Vector3(0, 0, -1); fireCooldown = 0; dead = false; mg3Time = 0;
+  player.position.set(0, 0, 0);
+  msg.textContent = '';
+}
+
+function spawnEnemy(at = null, size = 1) {
+  const a = Math.random() * Math.PI * 2;
+  let mesh, mixer = null;
+  if (zombieModel) {
+    mesh = cloneSkinned(zombieModel);
+    mesh.traverse(o => { if (o.isMesh) o.material = o.material.clone(); }); // own material for the hit flash
+    if (zombieModel.animations.length) {
+      mixer = new THREE.AnimationMixer(mesh);
+      const walk = mixer.clipAction(clip(zombieModel.animations, 'walk')).play();
+      walk.time = Math.random() * walk.getClip().duration; // so they don't march in step
+    }
+  } else {
+    mesh = new THREE.Mesh(enemyGeo, toon(0x7bb661));
+    mesh.position.y = 0.7;
+  }
+  const holder = new THREE.Group();
+  holder.add(mesh);
+  const arms = zombieModel ? [arm(mesh, 'L'), arm(mesh, 'R')] : [];
+  holder.scale.setScalar(size);
+  if (at) holder.position.copy(at);
+  else holder.position.set(player.position.x + Math.cos(a) * spawnRadius, 0, player.position.z + Math.sin(a) * spawnRadius);
+  scene.add(holder);
+  const mats = [];
+  holder.traverse(o => { if (o.isMesh) mats.push(o.material); });
+  enemies.push({ mesh: holder, mats, mixer, arms, size, hp: size === 1 ? ENEMY_HP : ENEMY_HP / SPLIT_INTO, flash: 0 });
+}
+
+const weapon = () => (mg3Time > 0 ? MG3 : PISTOL);
+const bulletMats = new Map([PISTOL, MG3].map(w => [w, new THREE.MeshBasicMaterial({ color: w.color })]));
+function shoot() {
+  const w = weapon();
+  const mesh = new THREE.Mesh(bulletGeo, bulletMats.get(w));
+  muzzle.getWorldPosition(mesh.position);
+  scene.add(mesh);
+  bullets.push({ mesh, vel: aim.clone().multiplyScalar(BULLET_SPEED), life: BULLET_LIFE, dmg: w.dmg() });
+}
+
+// --- input: gamepad (left stick move, right stick aim, right stick pushed = auto fire) + mouse/keyboard fallback ---
+const keys = {};
+addEventListener('keydown', e => keys[e.code] = true);
+addEventListener('keyup', e => keys[e.code] = false);
+let mouseDown = false, mouseAim = null;
+const ray = new THREE.Raycaster(), groundPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
+addEventListener('mousedown', () => { mouseDown = true; if (dead) reset(); });
+addEventListener('mouseup', () => mouseDown = false);
+addEventListener('mousemove', e => {
+  mouseAim = new THREE.Vector2(e.clientX / innerWidth * 2 - 1, -(e.clientY / innerHeight) * 2 + 1);
+});
+const DEAD = 0.2;
+const stick = (x, y) => Math.hypot(x, y) > DEAD ? [x, y] : [0, 0];
+
+function readInput() {
+  let move = new THREE.Vector3(), aimDir = null, fire = false, pad = null;
+  for (const p of navigator.getGamepads()) if (p) { pad = p; break; }
+  if (pad) {
+    const [mx, my] = stick(pad.axes[0], pad.axes[1]);
+    move.add(screenToWorld(mx, my));
+    const [ax, ay] = stick(pad.axes[2] ?? 0, pad.axes[3] ?? 0);
+    if (ax || ay) { aimDir = screenToWorld(ax, ay); fire = true; }
+    if (dead && pad.buttons[0]?.pressed) reset();
+  }
+  const kx = (keys.KeyD ? 1 : 0) - (keys.KeyA ? 1 : 0), ky = (keys.KeyS ? 1 : 0) - (keys.KeyW ? 1 : 0);
+  if (kx || ky) move.add(screenToWorld(kx, ky));
+  if (!aimDir && !pad && mouseAim) { // with a controller, the mouse must not steal the aim
+    ray.setFromCamera(mouseAim, camera);
+    const hit = ray.ray.intersectPlane(groundPlane, new THREE.Vector3());
+    if (hit) aimDir = hit.sub(player.position).setY(0);
+  }
+  if (move.lengthSq() > 1) move.normalize();
+  return { move, aimDir, fire: fire || mouseDown, pad };
+}
+
+// --- loop ---
+let spawnTimer = 0, elapsed = 0;
+const clock = new THREE.Clock();
+
+// embers drifting up in a box that follows the player
+const EMBERS = 250, EMBER_BOX = 30;
+const emberPos = new Float32Array(EMBERS * 3).map((_, i) => (i % 3 === 1 ? Math.random() * 6 : (Math.random() - 0.5) * EMBER_BOX));
+const embers = new THREE.Points(
+  new THREE.BufferGeometry().setAttribute('position', new THREE.BufferAttribute(emberPos, 3)),
+  new THREE.PointsMaterial({ color: 0xffa040, size: 4, sizeAttenuation: false, fog: false }),
+);
+embers.userData.outlineParameters = { visible: false };
+embers.frustumCulled = false;
+scene.add(embers);
+function updateEmbers(dt, t) {
+  const h = EMBER_BOX / 2;
+  for (let i = 0; i < EMBERS; i++) {
+    const k = i * 3;
+    emberPos[k] += Math.sin(t + i) * 0.4 * dt - 0.3 * dt; // wobble + light wind
+    emberPos[k + 1] += (0.6 + (i % 5) * 0.15) * dt;
+    if (emberPos[k + 1] > 6) emberPos[k + 1] = 0;
+    // keep each ember inside the box around the player
+    for (const [a, c] of [[k, player.position.x], [k + 2, player.position.z]])
+      emberPos[a] = ((emberPos[a] - c + h) % EMBER_BOX + EMBER_BOX) % EMBER_BOX - h + c;
+  }
+  embers.geometry.attributes.position.needsUpdate = true;
+}
+reset();
+
+function setRunning(r) {
+  if (r === running || !runAction) return;
+  running = r;
+  const [from, to] = r ? [idleAction, runAction] : [runAction, idleAction];
+  to.reset().play();
+  from.crossFadeTo(to, 0.15, false);
+}
+
+function update(dt) {
+  const input = readInput();
+  elapsed += dt;
+  if (dead) return input;
+
+  player.position.addScaledVector(input.move, PLAYER_SPEED * dt);
+  setRunning(input.move.lengthSq() > 0.01);
+  playerMixer?.update(dt);
+  // no aim input: look where you walk
+  const look = input.aimDir ?? input.move;
+  if (look.lengthSq() > 1e-4) aim.copy(look).normalize();
+  player.rotation.y = Math.atan2(aim.x, aim.z);
+  if (gunArm) {
+    // right arm straight out along the aim, gun in the hand
+    pointBone(gunArm[0], gunArm[1], aim);
+    pointBone(gunArm[1], gunArm[2], aim);
+    player.worldToLocal(gunArm[2].getWorldPosition(gun.position));
+  }
+
+  fireCooldown -= dt;
+  if (input.fire && fireCooldown <= 0) { shoot(); fireCooldown = 1 / weapon().rate; }
+  mg3Time = Math.max(0, mg3Time - dt);
+  pistol.visible = mg3Time === 0;
+  mg.visible = !pistol.visible;
+  muzzle.position.z = mg.visible ? 1.0 : 0.45;
+
+  // MG3 boxes: show up now and then, spin, and are picked up by walking over them
+  pickupTimer -= dt;
+  if (pickupTimer <= 0) {
+    if (pickups.length < MAX_PICKUPS) spawnPickup();
+    pickupTimer = PICKUP_EVERY[0] + Math.random() * (PICKUP_EVERY[1] - PICKUP_EVERY[0]);
+  }
+  for (let i = pickups.length - 1; i >= 0; i--) {
+    const m = pickups[i].mesh;
+    m.rotation.y += dt * 1.5;
+    m.position.y = 0.4 + Math.sin(elapsed * 3 + i) * 0.1;
+    const d2 = (m.position.x - player.position.x) ** 2 + (m.position.z - player.position.z) ** 2;
+    if (d2 < 1) { mg3Time = MG3.time; scene.remove(m); pickups.splice(i, 1); }
+    else if (d2 > (spawnRadius * 2) ** 2) { scene.remove(m); pickups.splice(i, 1); } // left far behind
+  }
+
+  // spawn rate ramps up slowly over time
+  spawnTimer -= dt;
+  if (spawnTimer <= 0) { spawnEnemy(); spawnTimer = Math.max(0.3, 1.5 - elapsed / 60); }
+
+  for (let i = bullets.length - 1; i >= 0; i--) {
+    const b = bullets[i];
+    b.mesh.position.addScaledVector(b.vel, dt);
+    b.life -= dt;
+    let hit = false;
+    for (const e of enemies) {
+      const p = e.mesh.position, q = b.mesh.position;
+      if (e.hp > 0 && (p.x - q.x) ** 2 + (p.z - q.z) ** 2 < (ENEMY_RADIUS * e.size) ** 2) {
+        e.hp -= b.dmg; e.flash = 0.08; hit = true; break;
+      }
+    }
+    if (hit || b.life <= 0) { scene.remove(b.mesh); bullets.splice(i, 1); }
+  }
+
+  for (let i = enemies.length - 1; i >= 0; i--) {
+    const e = enemies[i];
+    if (e.hp <= 0) {
+      enemies.splice(i, 1);
+      kills++;
+      if (e.size === 1) {
+        // split: 3 small ones in a ring around where the big one stood
+        scene.remove(e.mesh); e.mats.forEach(m => m.dispose());
+        for (let k = 0; k < SPLIT_INTO; k++) {
+          const a = (k / SPLIT_INTO) * Math.PI * 2 + Math.random();
+          spawnEnemy(e.mesh.position.clone().add(new THREE.Vector3(Math.cos(a) * 0.5, 0, Math.sin(a) * 0.5)), 0.5);
+        }
+      } else {
+        // small one: stays as a corpse, frozen and knocked onto its back
+        e.mesh.children[0].rotation.x = -Math.PI / 2;
+        e.mesh.position.y = 0.15;
+        for (const m of e.mats) { m.emissive.setScalar(0); m.color.setHex(0x8a8f80); }
+        corpses.push(e);
+        if (corpses.length > MAX_CORPSES) { const old = corpses.shift(); scene.remove(old.mesh); old.mats.forEach(m => m.dispose()); }
+      }
+      continue;
+    }
+    const to = player.position.clone().sub(e.mesh.position).setY(0);
+    const d = to.length();
+    if (d > 0.3 + 0.5 * e.size) e.mesh.position.addScaledVector(to.normalize(), ENEMY_SPEED * dt);
+    else hp -= ENEMY_TOUCH_DPS * dt;
+    e.mesh.rotation.y = Math.atan2(player.position.x - e.mesh.position.x, player.position.z - e.mesh.position.z);
+    e.mixer?.update(dt);
+    if (e.arms.length) {
+      const fwd = _b.set(Math.sin(e.mesh.rotation.y), -0.15, Math.cos(e.mesh.rotation.y)).normalize().clone();
+      for (const [up, fore, hand] of e.arms) { pointBone(up, fore, fwd); pointBone(fore, hand, fwd); }
+    }
+    e.flash -= dt;
+    for (const m of e.mats) m.emissive.setScalar(e.flash > 0 ? 0.8 : 0);
+  }
+
+  if (hp <= 0) { dead = true; msg.innerHTML = `You died. Kills: ${kills}<br><small>Press A or click to restart</small>`; }
+  return input;
+}
+
+function frame() {
+  const dt = Math.min(clock.getDelta(), 0.05);
+  const input = update(dt);
+  updateEmbers(dt, elapsed);
+  camera.position.copy(player.position).add(CAM_OFFSET);
+  camera.lookAt(player.position);
+  hud.textContent = `HP ${Math.max(0, Math.ceil(hp))}   Kills ${kills}   ${mg3Time > 0 ? `MG3 ${Math.ceil(mg3Time)}s   ` : ''}${input.pad ? '🎮 ' + input.pad.id.slice(0, 30) : 'No controller (press a button) — WASD + mouse works'}`;
+  outline.render(scene, camera);
+  requestAnimationFrame(frame);
+}
+frame();
+</script>
+</body>
+</html>

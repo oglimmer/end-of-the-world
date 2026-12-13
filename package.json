@@ -1,0 +1,21 @@
+{
+  "name": "end-of-the-world",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "python3 -m http.server 8765",
+    "concept": "tsx pipeline/seedream.ts",
+    "tripo": "tsx pipeline/tripo.ts",
+    "optimize": "tsx pipeline/optimize.ts"
+  },
+  "devDependencies": {
+    "@gltf-transform/core": "^4.5.1",
+    "@gltf-transform/extensions": "^4.5.1",
+    "@gltf-transform/functions": "^4.5.1",
+    "meshoptimizer": "^1.3.0",
+    "sharp": "^0.35.6",
+    "tsx": "^4.23.15",
+    "yaml": "^2.9.1",
+    "zod": "^4.6.7"
+  }
+}

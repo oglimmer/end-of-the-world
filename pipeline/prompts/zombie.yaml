@@ -1,0 +1,11 @@
+id: zombie
+refs: [assets/concept/style/overview.png]
+prompt: >-
+  Generate one square 1:1 image. Cute comic-style chibi 3D character, one of the chubby green zombies from the reference image, same style as the reference image:
+  big round head, light green skin, droopy sleepy eyes, torn grey shirt, ripped brown pants, bare feet, goofy and harmless look.
+  One character only, isolated on a neutral light grey background, front view, standing in an A-pose with arms slightly away from the body, full body in frame.
+  Chunky rounded toy-like shapes, flat cel shading, bold colors, soft studio light, no shadows, no gore, no text, no logos.
+rig:
+  animations:
+    - preset:biped:walk
+budget_tris: 6000

@@ -1,0 +1,34 @@
+{
+  "barricade": {
+    "file": "models/barricade.glb",
+    "tris": 3974
+  },
+  "car": {
+    "file": "models/car.glb",
+    "tris": 4000
+  },
+  "crates": {
+    "file": "models/crates.glb",
+    "tris": 3998
+  },
+  "fire_barrel": {
+    "file": "models/fire_barrel.glb",
+    "tris": 4000
+  },
+  "street_lamp": {
+    "file": "models/street_lamp.glb",
+    "tris": 4000
+  },
+  "survivor": {
+    "file": "models/survivor.glb",
+    "tris": 8000
+  },
+  "tire_stack": {
+    "file": "models/tire_stack.glb",
+    "tris": 4000
+  },
+  "zombie": {
+    "file": "models/zombie.glb",
+    "tris": 6000
+  }
+}
