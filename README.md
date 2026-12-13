@@ -12,11 +12,11 @@ npm run dev        # python3 -m http.server 8765
 
 Open <http://localhost:8765>.
 
-| | Controller | Keyboard + mouse |
-|---|---|---|
-| Move | Left stick | WASD |
-| Aim + shoot | Right stick (shoots while pushed) | Mouse aims, hold button to shoot |
-| Restart | A | Click |
+| | Controller | Keyboard + mouse | Touch (phone) |
+|---|---|---|---|
+| Move | Left stick | WASD | Thumb on left half |
+| Aim + shoot | Right stick (shoots while pushed) | Mouse aims, hold button to shoot | Thumb on right half (shoots while pushed) |
+| Restart | A | Click | Tap |
 
 - Big zombies split into 3 small ones. Small ones leave a corpse.
 - Walk over an **MG3** box: a machine gun for 30 seconds.

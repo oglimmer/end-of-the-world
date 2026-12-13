@@ -2,11 +2,17 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
 <title>End of the World</title>
 <style>
-  html, body { margin: 0; height: 100%; overflow: hidden; background: #2a1a14; font-family: system-ui, sans-serif; }
+  html, body { margin: 0; height: 100%; overflow: hidden; touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; background: #2a1a14; font-family: system-ui, sans-serif; }
   #hud { position: fixed; top: 10px; left: 12px; color: #fff3e0; font: bold 18px system-ui; text-shadow: 2px 2px 0 #000; pointer-events: none; }
   #msg { position: fixed; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; color: #fff; font: bold 36px system-ui; text-shadow: 3px 3px 0 #000; text-align: center; pointer-events: none; }
+  .knob { position: fixed; width: 110px; height: 110px; margin: -55px 0 0 -55px; border-radius: 50%; border: 3px solid #fff8; background: #0003; pointer-events: none; display: none; }
+  .knob::after { content: ''; position: absolute; left: 30px; top: 30px; width: 50px; height: 50px; border-radius: 50%; background: #fff9; transform: translate(var(--x, 0px), var(--y, 0px)); }
+  @media (max-width: 700px) { #hud { font-size: 13px; } #msg { font-size: 24px; } }
 </style>
 <script type="importmap">{ "imports": {
   "three": "https://unpkg.com/three@0.170.0/build/three.module.js",
@@ -16,6 +22,7 @@
 <body>
 <div id="hud"></div>
 <div id="msg">Loading…</div>
+<div class="knob" id="knobL"></div><div class="knob" id="knobR"></div>
 <script type="module">
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
@@ -42,7 +49,7 @@ gradientMap.needsUpdate = true;
 const toon = (color, extra = {}) => new THREE.MeshToonMaterial({ color, gradientMap, ...extra });
 
 const renderer = new THREE.WebGLRenderer({ antialias: true });
-renderer.setPixelRatio(devicePixelRatio);
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2)); // phones report 3; not worth the fill cost
 document.body.appendChild(renderer.domElement);
 const outline = new OutlineEffect(renderer, { defaultThickness: 0.004, defaultColor: [0.08, 0.05, 0.05] });
 const scene = new THREE.Scene();
@@ -71,11 +78,12 @@ const SIN_ELEV = CAM_OFFSET.y / CAM_OFFSET.length();
 let spawnRadius = 0;
 function resize() {
   const a = innerWidth / innerHeight;
-  Object.assign(camera, { left: -VIEW_H * a / 2, right: VIEW_H * a / 2, top: VIEW_H / 2, bottom: -VIEW_H / 2, near: 0.1, far: 200 });
+  const h = a < 1 ? VIEW_H / a * 0.7 : VIEW_H; // portrait phone: zoom out so the narrow side still shows ~10 units
+  Object.assign(camera, { left: -h * a / 2, right: h * a / 2, top: h / 2, bottom: -h / 2, near: 0.1, far: 200 });
   camera.updateProjectionMatrix();
   renderer.setSize(innerWidth, innerHeight);
   // ground footprint of the view is stretched by 1/sin(elevation) vertically
-  spawnRadius = Math.hypot(VIEW_H * a / 2, VIEW_H / 2 / SIN_ELEV) + 2;
+  spawnRadius = Math.hypot(h * a / 2, h / 2 / SIN_ELEV) + 2;
 }
 addEventListener('resize', resize);
 resize();
@@ -277,6 +285,47 @@ addEventListener('mouseup', () => mouseDown = false);
 addEventListener('mousemove', e => {
   mouseAim = new THREE.Vector2(e.clientX / innerWidth * 2 - 1, -(e.clientY / innerHeight) * 2 + 1);
 });
+// touch: floating twin sticks. Left half of the screen moves, right half aims + fires.
+const TOUCH_R = 55; // px for a full push
+const touchSticks = {}; // side -> { id, x0, y0, x, y }
+let touchUsed = false;
+function knob(side, t) {
+  const el = side === 'L' ? knobL : knobR;
+  el.style.display = t ? 'block' : 'none';
+  if (!t) return;
+  el.style.left = t.x0 + 'px'; el.style.top = t.y0 + 'px';
+  const [x, y] = touchVec(t);
+  el.style.setProperty('--x', x * TOUCH_R + 'px'); el.style.setProperty('--y', y * TOUCH_R + 'px');
+}
+function touchVec(t) {
+  const dx = t.x - t.x0, dy = t.y - t.y0, l = Math.hypot(dx, dy);
+  return l > TOUCH_R ? [dx / l, dy / l] : [dx / TOUCH_R, dy / TOUCH_R];
+}
+addEventListener('touchstart', e => {
+  e.preventDefault(); // also stops the fake mouse events
+  touchUsed = true;
+  if (dead) { reset(); return; }
+  for (const c of e.changedTouches) {
+    const side = c.clientX < innerWidth / 2 ? 'L' : 'R';
+    if (touchSticks[side]) continue;
+    touchSticks[side] = { id: c.identifier, x0: c.clientX, y0: c.clientY, x: c.clientX, y: c.clientY };
+    knob(side, touchSticks[side]);
+  }
+}, { passive: false });
+addEventListener('touchmove', e => {
+  e.preventDefault();
+  for (const c of e.changedTouches) for (const side in touchSticks) {
+    const t = touchSticks[side];
+    if (t?.id === c.identifier) { t.x = c.clientX; t.y = c.clientY; knob(side, t); }
+  }
+}, { passive: false });
+const touchEnd = e => {
+  for (const c of e.changedTouches) for (const side in touchSticks)
+    if (touchSticks[side]?.id === c.identifier) { delete touchSticks[side]; knob(side, null); }
+};
+addEventListener('touchend', touchEnd);
+addEventListener('touchcancel', touchEnd);
+
 const DEAD = 0.2;
 const stick = (x, y) => Math.hypot(x, y) > DEAD ? [x, y] : [0, 0];
 
@@ -292,7 +341,9 @@ function readInput() {
   }
   const kx = (keys.KeyD ? 1 : 0) - (keys.KeyA ? 1 : 0), ky = (keys.KeyS ? 1 : 0) - (keys.KeyW ? 1 : 0);
   if (kx || ky) move.add(screenToWorld(kx, ky));
-  if (!aimDir && !pad && mouseAim) { // with a controller, the mouse must not steal the aim
+  if (touchSticks.L) { const [x, y] = stick(...touchVec(touchSticks.L)); move.add(screenToWorld(x, y)); }
+  if (touchSticks.R) { const [x, y] = stick(...touchVec(touchSticks.R)); if (x || y) { aimDir = screenToWorld(x, y); fire = true; } }
+  if (!aimDir && !pad && !touchUsed && mouseAim) { // with a controller, the mouse must not steal the aim
     ray.setFromCamera(mouseAim, camera);
     const hit = ray.ray.intersectPlane(groundPlane, new THREE.Vector3());
     if (hit) aimDir = hit.sub(player.position).setY(0);
@@ -433,7 +484,7 @@ function update(dt) {
     for (const m of e.mats) m.emissive.setScalar(e.flash > 0 ? 0.8 : 0);
   }
 
-  if (hp <= 0) { dead = true; msg.innerHTML = `You died. Kills: ${kills}<br><small>Press A or click to restart</small>`; }
+  if (hp <= 0) { dead = true; msg.innerHTML = `You died. Kills: ${kills}<br><small>Press A, click or tap to restart</small>`; }
   return input;
 }
 
@@ -443,7 +494,7 @@ function frame() {
   updateEmbers(dt, elapsed);
   camera.position.copy(player.position).add(CAM_OFFSET);
   camera.lookAt(player.position);
-  hud.textContent = `HP ${Math.max(0, Math.ceil(hp))}   Kills ${kills}   ${mg3Time > 0 ? `MG3 ${Math.ceil(mg3Time)}s   ` : ''}${input.pad ? '🎮 ' + input.pad.id.slice(0, 30) : 'No controller (press a button) — WASD + mouse works'}`;
+  hud.textContent = `HP ${Math.max(0, Math.ceil(hp))}   Kills ${kills}   ${mg3Time > 0 ? `MG3 ${Math.ceil(mg3Time)}s   ` : ''}${input.pad ? '🎮 ' + input.pad.id.slice(0, 30) : touchUsed ? '' : 'No controller (press a button) — WASD + mouse or touch works'}`;
   outline.render(scene, camera);
   requestAnimationFrame(frame);
 }
