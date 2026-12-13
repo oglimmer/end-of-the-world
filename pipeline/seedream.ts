@@ -7,7 +7,7 @@ import { loadPrompt, sniffExt } from './prompt';
 
 function env(name: string): string {
   const v = process.env[name];
-  if (!v) throw new Error(`${name} is missing in .env (see PLAN.md §6)`);
+  if (!v) throw new Error(`${name} is missing in .env (see .env.example)`);
   return v;
 }
 

@@ -10,7 +10,7 @@ import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } fr
 import { loadPrompt } from './prompt';
 
 const BASE = 'https://openapi.tripo3d.ai/v3';
-/** Per-run cap. CLAUDE.md: a batch of more than 10 assets needs Oli's OK first. */
+/** Per-run cap, so a typo can't burn all credits. */
 export const MAX_TASKS = 10;
 const POLL_MS = 5000;
 const TIMEOUT_MS = 15 * 60 * 1000;
@@ -151,7 +151,7 @@ async function rig(id: string, rig: Rig, genTask?: string, rigTask?: string) {
     log(id, rigTask, String(t.credits_consumed ?? '?'));
   }
   if (rig.animations.length > 5) throw new Error(`${id}: Tripo takes at most 5 animations`);
-  // In place: the game moves the guest itself (PLAN M5: root motion in code).
+  // In place: the game moves the character itself.
   const anim = await post('/animations/retarget', {
     input: rigTask,
     animations: rig.animations,

@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { parse } from 'yaml';
 import { z } from 'zod';
 
-/** pipeline/prompts/<id>.yaml (PLAN.md §6). Tripo fields are optional until M3. */
+/** pipeline/prompts/<id>.yaml: one prompt file per asset. */
 export const PromptFile = z
   .object({
     id: z.string().regex(/^[a-z0-9_/]+$/),

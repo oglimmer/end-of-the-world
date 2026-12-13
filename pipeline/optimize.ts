@@ -47,7 +47,7 @@ export async function optimize(doc: Document, budgetTris: number, textureSize: n
 async function main() {
   const id = process.argv[2];
   if (!id) throw new Error('usage: npm run optimize -- <id>');
-  // Prefer the Blender-normalized file (pipeline/blender/normalize.py).
+  // A hand-fixed <id>.norm.glb wins over the raw Tripo file.
   const src = [`assets/raw/${id}.norm.glb`, `assets/raw/${id}.glb`].find(existsSync);
   if (!src) throw new Error(`assets/raw/${id}.glb not found (run npm run tripo -- ${id} first)`);
   const p = loadPrompt(id) as { budget_tris?: number; texture_size?: number };
@@ -63,7 +63,6 @@ async function main() {
   const out = `assets/models/${id}.glb`;
   mkdirSync('assets/models', { recursive: true });
   await io.write(out, doc);
-  // The renderer loads models by id through the manifest (src/render/models.ts).
   const manifest = existsSync('assets/manifest.json')
     ? (JSON.parse(readFileSync('assets/manifest.json', 'utf8')) as Record<string, unknown>)
     : {};
