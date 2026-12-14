@@ -1,4 +1,8 @@
 {
+  "ammo_crate": {
+    "file": "models/ammo_crate.glb",
+    "tris": 3800
+  },
   "barricade": {
     "file": "models/barricade.glb",
     "tris": 3974

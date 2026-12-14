@@ -1,0 +1,6 @@
+id: ammo_crate
+refs: [assets/concept/crates.png, assets/concept/survivor.png]
+prompt: >-
+  Render a single collectible AMMO REFILL pickup for a cute chibi arcade zombie game. Use the same rounded, tactile 3D toy aesthetic and softly weathered painted surfaces as the game props and hero in the two references. One closed chunky rectangular supply chest, about 1.65 times as wide as tall. Main shell in vibrant sunflower yellow enameled metal with chunky chamfered edges and a bright yellow raised lid. Two thick dark charcoal reinforcing bands wrap over the lid down the sides, with silver clasps, black rubber corner guards, a few large silver rivets, and tiny chipped edges showing bare metal. On the broad front face a large black inset plaque with a simple bold pictogram of THREE upright golden ammo icons in a row. Repeat that big graphic on the top center of the wide lid so it reads clearly from above. Short black diagonal hazard stripes on the yellow side panel. Bold clean silhouette with a few big readable shapes, charming chunky proportions, warm highlights, saturated colors. Isolated single whole object centered on seamless neutral pale grey, slightly elevated front three quarter view, broad front facing camera, square image. No writing, letters or numbers, no people, no loose objects, no scenery, no glow or effects.
+budget_tris: 3800
+texture_size: 768

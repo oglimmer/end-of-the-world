@@ -147,11 +147,13 @@ const PROPS = [
   ['street_lamp', 3.0, [new THREE.CylinderGeometry(0.1, 0.1, 3, 8), 0x555555, 1.5]],
   ['crates', 1.3, [new THREE.BoxGeometry(1, 1.3, 1), 0xb07a45, 0.65]],
 ];
-const [survivorModel, enemyEntries, propModels, toyEntries] = await Promise.all([
+const AMMO_HEIGHT = 0.72;
+const [survivorModel, enemyEntries, propModels, toyEntries, ammoCrate] = await Promise.all([
   loadModel('survivor', 1.6),
   Promise.all(Object.entries(enemyHeights).map(async ([id, height]) => [id, await loadModel(id, height)])),
   Promise.all(PROPS.map(([id, h]) => loadModel(id, h))),
   Promise.all(weapons.slice(2).map(async ({ id }) => [id, await loadModel(id, null, true)])),
+  loadModel('ammo_crate', AMMO_HEIGHT),
 ]);
 const enemyModels = Object.fromEntries(enemyEntries);
 const toys = Object.fromEntries(toyEntries);
@@ -526,6 +528,26 @@ function piece(parent, geo, material, x, y, z, w, h = w, d = w) {
   parent.add(mesh);
   return mesh;
 }
+function pickupModel(heal, color) {
+  const model = new THREE.Group();
+  if (!heal && ammoCrate) {
+    const crate = ammoCrate.clone();
+    // The Tripo model is grounded. Center it on the pickup's hover pivot.
+    crate.position.y = -AMMO_HEIGHT / 2;
+    model.add(crate);
+    return model;
+  }
+  // Keep the simple ammo icon available if the model fails to load.
+  piece(model, box, bright(0x342339), 0, 0, 0, 0.89, 0.64, 0.58);
+  piece(model, box, bright(color), 0, 0.28, 0, 0.94, 0.13, 0.62);
+  for (const side of [-1, 1]) {
+    if (heal) {
+      piece(model, box, bright(color), 0, 0, side * 0.3, 0.42, 0.13, 0.03);
+      piece(model, box, bright(color), 0, 0, side * 0.3, 0.13, 0.42, 0.03);
+    } else for (let i = -1; i <= 1; i++) piece(model, box, bright(color), i * 0.2, 0, side * 0.3, 0.11, 0.31, 0.03);
+  }
+  return model;
+}
 function makeView(o) {
   const holder = new THREE.Group(),
     mats = [];
@@ -553,17 +575,10 @@ function makeView(o) {
     if (['brute', 'king', 'spitter'].includes(o.kind)) lane = piece(holder, box, warning, 0, 0.044, 4, 1, 0.014, 8);
   } else if ('heal' in o) {
     const color = o.heal ? 0x55ff9a : 0xffda30;
-    model = new THREE.Group();
+    model = pickupModel(o.heal, color);
     holder.add(model);
-    piece(model, box, bright(0x342339), 0, 0, 0, 0.89, 0.64, 0.58);
-    piece(model, box, bright(color), 0, 0.28, 0, 0.94, 0.13, 0.62);
-    for (const side of [-1, 1]) {
-      if (o.heal) {
-        piece(model, box, bright(color), 0, 0, side * 0.3, 0.42, 0.13, 0.03);
-        piece(model, box, bright(color), 0, 0, side * 0.3, 0.13, 0.42, 0.03);
-      } else for (let i = -1; i <= 1; i++) piece(model, box, bright(color), i * 0.2, 0, side * 0.3, 0.11, 0.31, 0.03);
-    }
-    decal(holder, bright(color), 0.73, ring);
+    decal(holder, shade, 0.57);
+    decal(holder, bright(color), o.heal ? 0.73 : 0.8, ring);
   } else {
     const size = o.hostile ? 0.22 : o.id === 'nova' ? 0.21 : 0.091;
     piece(holder, orb, bright(o.color), 0, 0.71, 0, size, size, o.hostile ? size : 0.38);
