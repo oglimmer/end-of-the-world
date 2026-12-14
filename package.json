@@ -3,7 +3,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "test": "node --test movement.test.js",
+    "test": "node --test movement.test.js arena.test.js",
     "dev": "python3 -m http.server 8765",
     "concept": "tsx pipeline/seedream.ts",
     "tripo": "tsx pipeline/tripo.ts",

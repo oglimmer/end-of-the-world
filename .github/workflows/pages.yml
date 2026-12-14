@@ -26,8 +26,8 @@ jobs:
       - name: Collect site files
         run: |
           mkdir -p _site/assets
-          cp index.html movement.js _site/
-          cp -r assets/models assets/textures assets/sfx _site/assets/
+          cp index.html movement.js game.js arena.js style.css _site/
+          cp -r assets/models assets/textures assets/sfx assets/fonts _site/assets/
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v4
         with:

@@ -4,558 +4,81 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
 <meta name="apple-mobile-web-app-capable" content="yes">
-<meta name="mobile-web-app-capable" content="yes">
 <title>End of the World</title>
-<style>
-  html, body { margin: 0; height: 100%; overflow: hidden; touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; background: #2a1a14; font-family: system-ui, sans-serif; }
-  #hud { position: fixed; top: 10px; left: 12px; color: #fff3e0; font: bold 18px system-ui; text-shadow: 2px 2px 0 #000; pointer-events: none; }
-  #msg { position: fixed; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; color: #fff; font: bold 36px system-ui; text-shadow: 3px 3px 0 #000; text-align: center; pointer-events: none; }
-  .knob { position: fixed; width: 110px; height: 110px; margin: -55px 0 0 -55px; border-radius: 50%; border: 3px solid #fff8; background: #0003; pointer-events: none; display: none; }
-  .knob::after { content: ''; position: absolute; left: 30px; top: 30px; width: 50px; height: 50px; border-radius: 50%; background: #fff9; transform: translate(var(--x, 0px), var(--y, 0px)); }
-  @media (max-width: 700px) { #hud { font-size: 13px; } #msg { font-size: 24px; } }
-</style>
+<link rel="preload" as="font" href="assets/fonts/bangers-latin-400-normal.woff2" crossorigin>
+<link rel="stylesheet" href="style.css">
 <script type="importmap">{ "imports": {
   "three": "https://unpkg.com/three@0.170.0/build/three.module.js",
   "three/addons/": "https://unpkg.com/three@0.170.0/examples/jsm/"
 } }</script>
 </head>
 <body>
-<div id="hud"></div>
-<div id="msg">Loading…</div>
-<div class="knob" id="knobL"></div><div class="knob" id="knobR"></div>
-<script type="module">
-import * as THREE from 'three';
-import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
-import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
-import { clone as cloneSkinned } from 'three/addons/utils/SkeletonUtils.js';
-import { OutlineEffect } from 'three/addons/effects/OutlineEffect.js';
-import { moveTowardsVelocity, turnTowards, stickInput } from './movement.js';
-
-// --- tuning ---
-const PLAYER_SPEED = 6, PLAYER_HP = 100;
-const PLAYER_ACCEL = 36, PLAYER_BRAKE = 48, PLAYER_TURN = 12; // quick footing, with a little weight
-const ENEMY_ACCEL = 12, ENEMY_TURN = 4;
-const BULLET_SPEED = 30, BULLET_LIFE = 1, FIRE_RATE = 8; // shots per second
-const ENEMY_HP = 20, ENEMY_SPEED = 3, ENEMY_TOUCH_DPS = 20, ENEMY_RADIUS = 0.55;
-const SPLIT_INTO = 3, MAX_CORPSES = 80; // a big zombie splits into 3 half-size ones with 1/3 HP
-const VIEW_H = 14; // world units visible vertically
-const roll = (min, max) => min + Math.floor(Math.random() * (max - min + 1));
-const PISTOL = { rate: FIRE_RATE, dmg: () => roll(2, 4), color: 0xffe066 };
-const MG3 = { rate: 20, dmg: () => roll(5, 7), color: 0xff7a30, time: 30 }; // picked up from MG3 boxes
-const PICKUP_EVERY = [15, 25], MAX_PICKUPS = 2; // seconds between boxes; boxes on the map at once
-
-// --- comic look: toon shading (3 light steps) + black outlines ---
-const steps = new Uint8Array([90, 180, 255]);
-const gradientMap = new THREE.DataTexture(steps, 3, 1, THREE.RedFormat);
-gradientMap.minFilter = gradientMap.magFilter = THREE.NearestFilter;
-gradientMap.needsUpdate = true;
-const toon = (color, extra = {}) => new THREE.MeshToonMaterial({ color, gradientMap, ...extra });
-
-const renderer = new THREE.WebGLRenderer({ antialias: true });
-renderer.setPixelRatio(Math.min(devicePixelRatio, 2)); // phones report 3; not worth the fill cost
-document.body.appendChild(renderer.domElement);
-const outline = new OutlineEffect(renderer, { defaultThickness: 0.004, defaultColor: [0.08, 0.05, 0.05] });
-const scene = new THREE.Scene();
-// orange end-of-the-world haze: the top of the screen is farther from the camera, so it fades into it
-scene.background = new THREE.Color(0xd9784a);
-scene.fog = new THREE.Fog(0xd9784a, 30, 58);
-scene.add(new THREE.HemisphereLight(0xfff4e8, 0x6a5a55, 1.6));
-const sun = new THREE.DirectionalLight(0xffe2c0, 1.8);
-sun.position.set(-6, 10, 4);
-scene.add(sun);
-
-const groundTex = new THREE.TextureLoader().load('assets/textures/ground.jpg');
-groundTex.wrapS = groundTex.wrapT = THREE.MirroredRepeatWrapping; // mirroring hides the tile seams
-groundTex.repeat.set(50, 50); // one tile ≈ 8 world units
-groundTex.colorSpace = THREE.SRGBColorSpace;
-groundTex.anisotropy = 8;
-const ground = new THREE.Mesh(new THREE.PlaneGeometry(400, 400), new THREE.MeshBasicMaterial({ map: groundTex }));
-ground.rotation.x = -Math.PI / 2;
-ground.userData.outlineParameters = { visible: false };
-scene.add(ground);
-
-// fixed isometric angle; camera only translates to follow the player
-const CAM_OFFSET = new THREE.Vector3(20, 20, 20);
-const cameraTarget = new THREE.Vector3();
-const camera = new THREE.OrthographicCamera();
-const SIN_ELEV = CAM_OFFSET.y / CAM_OFFSET.length();
-let spawnRadius = 0;
-function resize() {
-  const a = innerWidth / innerHeight;
-  const h = a < 1 ? VIEW_H / a * 0.7 : VIEW_H; // portrait phone: zoom out so the narrow side still shows ~10 units
-  Object.assign(camera, { left: -h * a / 2, right: h * a / 2, top: h / 2, bottom: -h / 2, near: 0.1, far: 200 });
-  camera.updateProjectionMatrix();
-  renderer.setSize(innerWidth, innerHeight);
-  // ground footprint of the view is stretched by 1/sin(elevation) vertically
-  spawnRadius = Math.hypot(h * a / 2, h / 2 / SIN_ELEV) + 2;
-}
-addEventListener('resize', resize);
-resize();
-
-// screen "up" on the stick = world (-1,0,-1) for this camera; rotate stick input by 45°
-const C = Math.SQRT1_2;
-const screenToWorld = (x, y) => new THREE.Vector3((x + y) * C, 0, (y - x) * C);
-
-// --- models (Tripo GLBs); a missing model falls back to a primitive ---
-const loader = new GLTFLoader().setMeshoptDecoder(MeshoptDecoder);
-async function loadModel(id, height) {
-  try {
-    const gltf = await loader.loadAsync(`assets/models/${id}.glb`);
-    const root = gltf.scene;
-    root.traverse(o => {
-      if (!o.isMesh) return;
-      o.material = toon(0xffffff, { map: o.material.map ?? null });
-      if (o.isSkinnedMesh) o.frustumCulled = false; // skinned bounds don't follow the animation
-    });
-    const box = new THREE.Box3().setFromObject(root);
-    root.scale.setScalar(height / (box.max.y - box.min.y));
-    root.position.y = -box.min.y * root.scale.y;
-    root.rotation.y = -Math.PI / 2; // Tripo characters face +X; the game uses +Z as forward
-    const wrap = new THREE.Group(); // wrap keeps scale/offset when the caller moves or clones it
-    wrap.add(root);
-    wrap.animations = gltf.animations;
-    return wrap;
-  } catch (e) {
-    console.warn(`model ${id} not loaded, using a primitive`, e);
-    return null;
-  }
-}
-// Overrides an animated bone after mixer.update(): turns it so bone→child points along `dir` (world).
-const _q = new THREE.Quaternion(), _wq = new THREE.Quaternion(), _pq = new THREE.Quaternion(), _a = new THREE.Vector3(), _b = new THREE.Vector3();
-function pointBone(bone, child, dir) {
-  bone.updateWorldMatrix(true, true);
-  const from = child.getWorldPosition(_a).sub(bone.getWorldPosition(_b)).normalize();
-  _q.setFromUnitVectors(from, dir);
-  bone.getWorldQuaternion(_wq);
-  bone.parent.getWorldQuaternion(_pq);
-  bone.quaternion.copy(_pq.invert().multiply(_q.multiply(_wq)));
-}
-const arm = (root, side) => ['Upperarm', 'Forearm', 'Hand'].map(n => root.getObjectByName(`${side}_${n}`));
-const clip = (clips, name) => clips.find(c => c.name.toLowerCase().includes(name)) ?? clips[0];
-const [survivorModel, zombieModel] = await Promise.all([loadModel('survivor', 1.6), loadModel('zombie', 1.5)]);
-
-// end-of-the-world props (Tripo models), scattered with a fixed seed so the map is always the same.
-// A missing model falls back to a simple shape.
-const PROPS = [ // id, height in world units, weight, fallback [geometry, color, y]
-  ['car', 1.3, 1, [new THREE.BoxGeometry(1.6, 1.2, 3), 0xb0623a, 0.6]],
-  ['barricade', 1.0, 3, [new THREE.BoxGeometry(1.6, 0.9, 0.2), 0xe0b030, 0.45]],
-  ['fire_barrel', 1.1, 2, [new THREE.CylinderGeometry(0.4, 0.4, 1.1, 12), 0xa8432f, 0.55]],
-  ['tire_stack', 0.8, 3, [new THREE.CylinderGeometry(0.5, 0.5, 0.8, 12), 0x2a2a2a, 0.4]],
-  ['street_lamp', 3.0, 1, [new THREE.CylinderGeometry(0.1, 0.1, 3, 8), 0x555555, 1.5]],
-  ['crates', 1.3, 3, [new THREE.BoxGeometry(1, 1.3, 1), 0xb07a45, 0.65]],
-];
-const propModels = await Promise.all(PROPS.map(([id, h]) => loadModel(id, h)));
-const propBag = PROPS.flatMap(([, , w], i) => Array(w).fill(i));
-let seed = 7;
-const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
-for (let n = 0; n < 160; n++) {
-  const i = propBag[Math.floor(rnd() * propBag.length)];
-  const [, , , [geo, color, y]] = PROPS[i];
-  const m = propModels[i] ? propModels[i].clone() : new THREE.Mesh(geo, toon(color));
-  m.position.set((rnd() - 0.5) * 200, propModels[i] ? 0 : y, (rnd() - 0.5) * 200);
-  m.rotation.y = rnd() * Math.PI * 2;
-  if (m.position.length() > 6) scene.add(m); // keep the start clear
-}
-
-// --- player ---
-const player = new THREE.Group();
-let playerMixer = null, idleAction = null, runAction = null, runWeight = 0;
-const playerVelocity = new THREE.Vector3(), targetVelocity = new THREE.Vector3();
-if (survivorModel) {
-  player.add(survivorModel);
-  if (survivorModel.animations.length) {
-    playerMixer = new THREE.AnimationMixer(survivorModel);
-    idleAction = playerMixer.clipAction(clip(survivorModel.animations, 'idle')).play();
-    runAction = playerMixer.clipAction(clip(survivorModel.animations, 'run'));
-    if (runAction === idleAction) runAction = null;
-    else runAction.setEffectiveWeight(0).play();
-  }
-} else {
-  const body = new THREE.Mesh(new THREE.CapsuleGeometry(0.4, 0.8), toon(0x5a8a3a));
-  body.position.y = 0.8;
-  player.add(body);
-}
-// chunky toy pistol; its origin is the grip, so it sits in the hand
-const gun = new THREE.Group();
-const gunBody = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.12, 0.32), toon(0x3a3a3a));
-gunBody.position.set(0, 0.05, 0.1);
-const barrel = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.035, 0.18, 10), toon(0x222222));
-barrel.rotation.x = Math.PI / 2;
-barrel.position.set(0, 0.07, 0.33);
-const grip = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.16, 0.08), toon(0xc0662f));
-grip.rotation.x = 0.3;
-grip.position.set(0, -0.04, 0);
-const muzzle = new THREE.Object3D();
-muzzle.position.set(0, 0.07, 0.45);
-const pistol = new THREE.Group();
-pistol.add(gunBody, barrel, grip);
-// MG3: long olive machine gun with an ammo box
-const mg = new THREE.Group();
-for (const [w, h, d, x, y, z, c] of [
-  [0.1, 0.13, 0.75, 0, 0.06, 0.2, 0x4f5a34],   // body
-  [0.05, 0.05, 0.45, 0, 0.07, 0.78, 0x222222], // barrel
-  [0.08, 0.12, 0.3, 0, 0.03, -0.3, 0x4f5a34],  // stock
-  [0.14, 0.14, 0.16, -0.1, -0.03, 0.15, 0x7a6a3a], // ammo box
-  [0.07, 0.16, 0.07, 0, -0.04, 0, 0x2b2b2b],   // grip
-]) {
-  const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), toon(c));
-  m.position.set(x, y, z);
-  mg.add(m);
-}
-mg.visible = false;
-gun.add(pistol, mg, muzzle);
-gun.position.set(-0.3, 0.8, 0.35); // fallback when there is no hand bone
-player.add(gun);
-const gunArm = survivorModel ? arm(survivorModel, 'R') : null;
-scene.add(player);
-let hp, kills, aim, fireCooldown, dead, mg3Time = 0, pickupTimer = PICKUP_EVERY[0];
-
-// --- pools ---
-const bullets = [], enemies = [], corpses = [], pickups = [];
-
-// MG3 box: olive crate with "MG3" painted on it
-const mgLabel = document.createElement('canvas');
-mgLabel.width = 128; mgLabel.height = 64;
-{
-  const g = mgLabel.getContext('2d');
-  g.fillStyle = '#5b6b3a'; g.fillRect(0, 0, 128, 64);
-  g.fillStyle = '#ffd23f'; g.font = 'bold 40px system-ui'; g.textAlign = 'center'; g.textBaseline = 'middle';
-  g.fillText('MG3', 64, 34);
-}
-const mgLabelTex = new THREE.CanvasTexture(mgLabel);
-mgLabelTex.colorSpace = THREE.SRGBColorSpace;
-const boxGeo = new THREE.BoxGeometry(1, 0.5, 0.6);
-const boxSide = toon(0xffffff, { map: mgLabelTex }), boxPlain = toon(0x5b6b3a);
-function spawnPickup() {
-  const mesh = new THREE.Mesh(boxGeo, [boxPlain, boxPlain, boxPlain, boxPlain, boxSide, boxSide]);
-  const a = Math.random() * Math.PI * 2, r = 6 + Math.random() * 8; // on screen, not on top of the player
-  mesh.position.set(player.position.x + Math.cos(a) * r, 0.4, player.position.z + Math.sin(a) * r);
-  scene.add(mesh);
-  pickups.push({ mesh });
-}
-const bulletGeo = new THREE.SphereGeometry(0.12);
-const enemyGeo = new THREE.BoxGeometry(0.9, 1.4, 0.9);
-
-function reset() {
-  for (const o of [...bullets, ...enemies, ...corpses, ...pickups]) scene.remove(o.mesh);
-  bullets.length = enemies.length = corpses.length = pickups.length = 0;
-  hp = PLAYER_HP; kills = 0; aim = new THREE.Vector3(0, 0, -1); fireCooldown = 0; dead = false; mg3Time = 0;
-  player.position.set(0, 0, 0);
-  playerVelocity.set(0, 0, 0);
-  player.rotation.set(0, Math.PI, 0);
-  gun.rotation.set(0, 0, 0);
-  runWeight = 0;
-  idleAction?.setEffectiveWeight(1);
-  runAction?.setEffectiveWeight(0);
-  cameraTarget.copy(player.position);
-  camera.position.copy(cameraTarget).add(CAM_OFFSET);
-  camera.lookAt(cameraTarget);
-  spawnTimer = elapsed = hurtCooldown = 0;
-  pickupTimer = PICKUP_EVERY[0];
-  msg.textContent = '';
-}
-
-function spawnEnemy(at = null, size = 1) {
-  const a = Math.random() * Math.PI * 2;
-  let mesh, mixer = null;
-  if (zombieModel) {
-    mesh = cloneSkinned(zombieModel);
-    mesh.traverse(o => { if (o.isMesh) o.material = o.material.clone(); }); // own material for the hit flash
-    if (zombieModel.animations.length) {
-      mixer = new THREE.AnimationMixer(mesh);
-      const walk = mixer.clipAction(clip(zombieModel.animations, 'walk')).play();
-      walk.time = Math.random() * walk.getClip().duration; // so they don't march in step
-    }
-  } else {
-    mesh = new THREE.Mesh(enemyGeo, toon(0x7bb661));
-    mesh.position.y = 0.7;
-  }
-  const holder = new THREE.Group();
-  holder.add(mesh);
-  const arms = zombieModel ? [arm(mesh, 'L'), arm(mesh, 'R')] : [];
-  holder.scale.setScalar(size);
-  if (at) holder.position.copy(at);
-  else holder.position.set(player.position.x + Math.cos(a) * spawnRadius, 0, player.position.z + Math.sin(a) * spawnRadius);
-  scene.add(holder);
-  const mats = [];
-  holder.traverse(o => { if (o.isMesh) mats.push(o.material); });
-  holder.rotation.y = Math.atan2(player.position.x - holder.position.x, player.position.z - holder.position.z);
-  enemies.push({ mesh: holder, mats, mixer, arms, size, velocity: new THREE.Vector3(), hp: size === 1 ? ENEMY_HP : ENEMY_HP / SPLIT_INTO, flash: 0 });
-}
-
-// --- sound: Web Audio, so fast MG3 fire can overlap without lag ---
-const audio = new AudioContext(), sfx = {};
-for (const n of ['pistol', 'mg3', 'hit', 'zombie_die', 'hurt', 'pickup', 'game_over'])
-  fetch(`assets/sfx/${n}.mp3`).then(r => r.arrayBuffer()).then(b => audio.decodeAudioData(b)).then(buf => sfx[n] = buf).catch(() => {});
-// browsers keep audio muted until the first click / key / tap
-for (const ev of ['pointerdown', 'keydown', 'touchstart']) addEventListener(ev, () => audio.resume(), { once: true });
-function play(name, vol = 1, maxLen) {
-  if (!sfx[name]) return;
-  const src = audio.createBufferSource(), gain = audio.createGain();
-  src.buffer = sfx[name]; gain.gain.value = vol;
-  src.connect(gain).connect(audio.destination);
-  src.start(0, 0, maxLen);
-}
-let hurtCooldown = 0;
-
-const weapon = () => (mg3Time > 0 ? MG3 : PISTOL);
-const bulletMats = new Map([PISTOL, MG3].map(w => [w, new THREE.MeshBasicMaterial({ color: w.color })]));
-function shoot() {
-  const w = weapon();
-  const mesh = new THREE.Mesh(bulletGeo, bulletMats.get(w));
-  muzzle.getWorldPosition(mesh.position);
-  scene.add(mesh);
-  bullets.push({ mesh, vel: aim.clone().multiplyScalar(BULLET_SPEED), life: BULLET_LIFE, dmg: w.dmg() });
-  if (w === MG3) play('mg3', 0.35, 0.15); // cut short: 20 shots a second would pile up
-  else play('pistol', 0.6);
-}
-
-// --- input: gamepad (left stick move, right stick aim, right stick pushed = auto fire) + mouse/keyboard fallback ---
-const keys = {};
-addEventListener('keydown', e => keys[e.code] = true);
-addEventListener('keyup', e => keys[e.code] = false);
-let mouseDown = false, mouseAim = null;
-const ray = new THREE.Raycaster(), groundPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
-addEventListener('mousedown', () => { mouseDown = true; if (dead) reset(); });
-addEventListener('mouseup', () => mouseDown = false);
-addEventListener('mousemove', e => {
-  mouseAim = new THREE.Vector2(e.clientX / innerWidth * 2 - 1, -(e.clientY / innerHeight) * 2 + 1);
-});
-// touch: floating twin sticks. Left half of the screen moves, right half aims + fires.
-const TOUCH_R = 55; // px for a full push
-const touchSticks = {}; // side -> { id, x0, y0, x, y }
-let touchUsed = false;
-function knob(side, t) {
-  const el = side === 'L' ? knobL : knobR;
-  el.style.display = t ? 'block' : 'none';
-  if (!t) return;
-  el.style.left = t.x0 + 'px'; el.style.top = t.y0 + 'px';
-  const [x, y] = touchVec(t);
-  el.style.setProperty('--x', x * TOUCH_R + 'px'); el.style.setProperty('--y', y * TOUCH_R + 'px');
-}
-function touchVec(t) {
-  const dx = t.x - t.x0, dy = t.y - t.y0, l = Math.hypot(dx, dy);
-  return l > TOUCH_R ? [dx / l, dy / l] : [dx / TOUCH_R, dy / TOUCH_R];
-}
-addEventListener('touchstart', e => {
-  e.preventDefault(); // also stops the fake mouse events
-  touchUsed = true;
-  if (dead) { reset(); return; }
-  for (const c of e.changedTouches) {
-    const side = c.clientX < innerWidth / 2 ? 'L' : 'R';
-    if (touchSticks[side]) continue;
-    touchSticks[side] = { id: c.identifier, x0: c.clientX, y0: c.clientY, x: c.clientX, y: c.clientY };
-    knob(side, touchSticks[side]);
-  }
-}, { passive: false });
-addEventListener('touchmove', e => {
-  e.preventDefault();
-  for (const c of e.changedTouches) for (const side in touchSticks) {
-    const t = touchSticks[side];
-    if (t?.id === c.identifier) { t.x = c.clientX; t.y = c.clientY; knob(side, t); }
-  }
-}, { passive: false });
-const touchEnd = e => {
-  for (const c of e.changedTouches) for (const side in touchSticks)
-    if (touchSticks[side]?.id === c.identifier) { delete touchSticks[side]; knob(side, null); }
-};
-addEventListener('touchend', touchEnd);
-addEventListener('touchcancel', touchEnd);
-
-// Releasing focus must not leave the survivor walking or firing by itself.
-function clearInput() {
-  for (const key in keys) delete keys[key];
-  mouseDown = false;
-  for (const side in touchSticks) { delete touchSticks[side]; knob(side, null); }
-}
-addEventListener('blur', clearInput);
-addEventListener('visibilitychange', () => { if (document.hidden) clearInput(); });
-const stick = stickInput;
-
-function readInput() {
-  let move = new THREE.Vector3(), aimDir = null, fire = false, pad = null;
-  for (const p of navigator.getGamepads()) if (p) { pad = p; break; }
-  if (pad) {
-    const [mx, my] = stick(pad.axes[0], pad.axes[1]);
-    move.add(screenToWorld(mx, my));
-    const [ax, ay] = stick(pad.axes[2] ?? 0, pad.axes[3] ?? 0);
-    if (ax || ay) { aimDir = screenToWorld(ax, ay); fire = true; }
-    if (dead && pad.buttons[0]?.pressed) reset();
-  }
-  const kx = (keys.KeyD ? 1 : 0) - (keys.KeyA ? 1 : 0), ky = (keys.KeyS ? 1 : 0) - (keys.KeyW ? 1 : 0);
-  if (kx || ky) move.add(screenToWorld(kx, ky));
-  if (touchSticks.L) { const [x, y] = stick(...touchVec(touchSticks.L)); move.add(screenToWorld(x, y)); }
-  if (touchSticks.R) { const [x, y] = stick(...touchVec(touchSticks.R)); if (x || y) { aimDir = screenToWorld(x, y); fire = true; } }
-  if (!aimDir && !pad && !touchUsed && mouseAim) { // with a controller, the mouse must not steal the aim
-    ray.setFromCamera(mouseAim, camera);
-    const hit = ray.ray.intersectPlane(groundPlane, new THREE.Vector3());
-    if (hit) aimDir = hit.sub(player.position).setY(0);
-  }
-  if (move.lengthSq() > 1) move.normalize();
-  return { move, aimDir, fire: fire || mouseDown, pad };
-}
-
-// --- loop ---
-let spawnTimer = 0, elapsed = 0;
-const clock = new THREE.Clock();
-
-// embers drifting up in a box that follows the player
-const EMBERS = 250, EMBER_BOX = 30;
-const emberPos = new Float32Array(EMBERS * 3).map((_, i) => (i % 3 === 1 ? Math.random() * 6 : (Math.random() - 0.5) * EMBER_BOX));
-const embers = new THREE.Points(
-  new THREE.BufferGeometry().setAttribute('position', new THREE.BufferAttribute(emberPos, 3)),
-  new THREE.PointsMaterial({ color: 0xffa040, size: 4, sizeAttenuation: false, fog: false }),
-);
-embers.userData.outlineParameters = { visible: false };
-embers.frustumCulled = false;
-scene.add(embers);
-function updateEmbers(dt, t) {
-  const h = EMBER_BOX / 2;
-  for (let i = 0; i < EMBERS; i++) {
-    const k = i * 3;
-    emberPos[k] += Math.sin(t + i) * 0.4 * dt - 0.3 * dt; // wobble + light wind
-    emberPos[k + 1] += (0.6 + (i % 5) * 0.15) * dt;
-    if (emberPos[k + 1] > 6) emberPos[k + 1] = 0;
-    // keep each ember inside the box around the player
-    for (const [a, c] of [[k, player.position.x], [k + 2, player.position.z]])
-      emberPos[a] = ((emberPos[a] - c + h) % EMBER_BOX + EMBER_BOX) % EMBER_BOX - h + c;
-  }
-  embers.geometry.attributes.position.needsUpdate = true;
-}
-reset();
-
-function updateLocomotion(speed, dt) {
-  if (!runAction) return;
-  const ratio = speed / PLAYER_SPEED;
-  runWeight = THREE.MathUtils.damp(runWeight, Math.min(1, ratio * 3), 18, dt);
-  idleAction.setEffectiveWeight(1 - runWeight);
-  runAction.setEffectiveWeight(runWeight);
-  // Keep the gait phase through direction changes; reverse it for backpedaling.
-  const forwardSpeed = playerVelocity.x * Math.sin(player.rotation.y) + playerVelocity.z * Math.cos(player.rotation.y);
-  runAction.setEffectiveTimeScale(Math.max(0.1, ratio) * (forwardSpeed < -0.1 ? -1 : 1));
-}
-
-function update(dt) {
-  const input = readInput();
-  elapsed += dt;
-  if (dead) return input;
-
-  targetVelocity.copy(input.move).multiplyScalar(PLAYER_SPEED);
-  const braking = targetVelocity.lengthSq() < playerVelocity.lengthSq() || targetVelocity.dot(playerVelocity) < 0;
-  moveTowardsVelocity(player.position, playerVelocity, targetVelocity, braking ? PLAYER_BRAKE : PLAYER_ACCEL, dt);
-  // no aim input: look where you walk
-  const look = input.aimDir ?? playerVelocity;
-  if (look.lengthSq() > 1e-4) aim.copy(look).normalize();
-  player.rotation.y = turnTowards(player.rotation.y, Math.atan2(aim.x, aim.z), PLAYER_TURN * dt);
-  updateLocomotion(playerVelocity.length(), dt);
-  playerMixer?.update(dt);
-  // Aim stays immediate even while the body finishes turning.
-  gun.rotation.y = Math.atan2(aim.x, aim.z) - player.rotation.y;
-  if (gunArm) {
-    // right arm straight out along the aim, gun in the hand
-    pointBone(gunArm[0], gunArm[1], aim);
-    pointBone(gunArm[1], gunArm[2], aim);
-    player.worldToLocal(gunArm[2].getWorldPosition(gun.position));
-  }
-
-  fireCooldown -= dt;
-  hurtCooldown -= dt;
-  if (input.fire && fireCooldown <= 0) { shoot(); fireCooldown = 1 / weapon().rate; }
-  mg3Time = Math.max(0, mg3Time - dt);
-  pistol.visible = mg3Time === 0;
-  mg.visible = !pistol.visible;
-  muzzle.position.z = mg.visible ? 1.0 : 0.45;
-
-  // MG3 boxes: show up now and then, spin, and are picked up by walking over them
-  pickupTimer -= dt;
-  if (pickupTimer <= 0) {
-    if (pickups.length < MAX_PICKUPS) spawnPickup();
-    pickupTimer = PICKUP_EVERY[0] + Math.random() * (PICKUP_EVERY[1] - PICKUP_EVERY[0]);
-  }
-  for (let i = pickups.length - 1; i >= 0; i--) {
-    const m = pickups[i].mesh;
-    m.rotation.y += dt * 1.5;
-    m.position.y = 0.4 + Math.sin(elapsed * 3 + i) * 0.1;
-    const d2 = (m.position.x - player.position.x) ** 2 + (m.position.z - player.position.z) ** 2;
-    if (d2 < 1) { mg3Time = MG3.time; play('pickup'); scene.remove(m); pickups.splice(i, 1); }
-    else if (d2 > (spawnRadius * 2) ** 2) { scene.remove(m); pickups.splice(i, 1); } // left far behind
-  }
-
-  // spawn rate ramps up slowly over time
-  spawnTimer -= dt;
-  if (spawnTimer <= 0) { spawnEnemy(); spawnTimer = Math.max(0.3, 1.5 - elapsed / 60); }
-
-  for (let i = bullets.length - 1; i >= 0; i--) {
-    const b = bullets[i];
-    b.mesh.position.addScaledVector(b.vel, dt);
-    b.life -= dt;
-    let hit = false;
-    for (const e of enemies) {
-      const p = e.mesh.position, q = b.mesh.position;
-      if (e.hp > 0 && (p.x - q.x) ** 2 + (p.z - q.z) ** 2 < (ENEMY_RADIUS * e.size) ** 2) {
-        e.hp -= b.dmg; e.flash = 0.08; hit = true; play('hit', 0.5); break;
-      }
-    }
-    if (hit || b.life <= 0) { scene.remove(b.mesh); bullets.splice(i, 1); }
-  }
-
-  for (let i = enemies.length - 1; i >= 0; i--) {
-    const e = enemies[i];
-    if (e.hp <= 0) {
-      enemies.splice(i, 1);
-      kills++;
-      play('zombie_die', e.size === 1 ? 0.8 : 0.4);
-      if (e.size === 1) {
-        // split: 3 small ones in a ring around where the big one stood
-        scene.remove(e.mesh); e.mats.forEach(m => m.dispose());
-        for (let k = 0; k < SPLIT_INTO; k++) {
-          const a = (k / SPLIT_INTO) * Math.PI * 2 + Math.random();
-          spawnEnemy(e.mesh.position.clone().add(new THREE.Vector3(Math.cos(a) * 0.5, 0, Math.sin(a) * 0.5)), 0.5);
-        }
-      } else {
-        // small one: stays as a corpse, frozen and knocked onto its back
-        e.mesh.children[0].rotation.x = -Math.PI / 2;
-        e.mesh.position.y = 0.15;
-        for (const m of e.mats) { m.emissive.setScalar(0); m.color.setHex(0x8a8f80); }
-        corpses.push(e);
-        if (corpses.length > MAX_CORPSES) { const old = corpses.shift(); scene.remove(old.mesh); old.mats.forEach(m => m.dispose()); }
-      }
-      continue;
-    }
-    const to = player.position.clone().sub(e.mesh.position).setY(0);
-    const d = to.length();
-    const contact = 0.3 + 0.5 * e.size;
-    // Arrive gently rather than overshooting the player and vibrating in place.
-    const speed = Math.min(ENEMY_SPEED, Math.max(0, d - contact) * 8);
-    targetVelocity.copy(to).multiplyScalar(d > 0 ? speed / d : 0);
-    moveTowardsVelocity(e.mesh.position, e.velocity, targetVelocity, ENEMY_ACCEL, dt);
-    if (d <= contact + 0.05) { hp -= ENEMY_TOUCH_DPS * dt; if (hurtCooldown <= 0) { play('hurt'); hurtCooldown = 0.6; } }
-    if (d > 1e-4) e.mesh.rotation.y = turnTowards(e.mesh.rotation.y, Math.atan2(to.x, to.z), ENEMY_TURN * dt);
-    e.mixer?.update(dt * e.velocity.length() / (ENEMY_SPEED * e.size));
-    if (e.arms.length) {
-      const fwd = _b.set(Math.sin(e.mesh.rotation.y), -0.15, Math.cos(e.mesh.rotation.y)).normalize().clone();
-      for (const [up, fore, hand] of e.arms) { pointBone(up, fore, fwd); pointBone(fore, hand, fwd); }
-    }
-    e.flash -= dt;
-    for (const m of e.mats) m.emissive.setScalar(e.flash > 0 ? 0.8 : 0);
-  }
-
-  if (hp <= 0) { dead = true; play('game_over'); msg.innerHTML = `You died. Kills: ${kills}<br><small>Press A, click or tap to restart</small>`; }
-  return input;
-}
-
-function frame() {
-  const dt = Math.min(clock.getDelta(), 0.05);
-  const input = update(dt);
-  updateEmbers(dt, elapsed);
-  cameraTarget.lerp(player.position, 1 - Math.exp(-12 * dt));
-  camera.position.copy(cameraTarget).add(CAM_OFFSET);
-  camera.lookAt(cameraTarget);
-  hud.textContent = `HP ${Math.max(0, Math.ceil(hp))}   Kills ${kills}   ${mg3Time > 0 ? `MG3 ${Math.ceil(mg3Time)}s   ` : ''}${input.pad ? '🎮 ' + input.pad.id.slice(0, 30) : touchUsed ? '' : 'No controller (press a button) — WASD + mouse or touch works'}`;
-  outline.render(scene, camera);
-  requestAnimationFrame(frame);
-}
-frame();
-</script>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="volume" viewBox="0 0 24 24"><path d="M2 9h4l6-5v16l-6-5H2z" fill="currentColor"/><path d="M16 8q4 4 0 8M19 4q8 8 0 16"/></symbol>
+  <symbol id="muted" viewBox="0 0 24 24"><path d="M2 9h4l6-5v16l-6-5H2z" fill="currentColor"/><path d="m16 9 6 6m0-6-6 6"/></symbol>
+  <symbol id="expand" viewBox="0 0 24 24"><path d="M3 9V3h6m6 0h6v6m0 6v6h-6m-6 0H3v-6"/></symbol>
+  <symbol id="cup" viewBox="0 0 24 24"><path d="M6 4H2q0 8 6 8m10-8h4q0 8-6 8M12 16v4m-5 1h10"/><path fill="currentColor" d="M6 3h12q0 13-6 13T6 3"/></symbol>
+  <symbol id="heart" viewBox="0 0 24 24"><path fill="currentColor" d="M12 21 3 12C-2 5 7 0 12 7c5-7 14-2 9 5z"/></symbol>
+  <symbol id="pauseIcon" viewBox="0 0 24 24"><path stroke-width="5" stroke-linecap="square" d="M7 5v14M17 5v14"/></symbol>
+  <symbol id="bolt" viewBox="0 0 24 24"><path fill="currentColor" d="M13 2 4 14h7l-1 8 10-13h-8z"/></symbol>
+  <symbol id="target" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><path d="M12 1v6m0 10v6M1 12h6m10 0h6"/></symbol>
+</svg>
+<main id="title">
+  <div id="sparks"></div>
+  <h1 aria-label="End of the World">
+    <svg viewBox="0 0 560 270" aria-hidden="true">
+      <defs>
+        <linearGradient id="sunset" x2="0" y2="1"><stop stop-color="#fff690"/><stop offset=".38" stop-color="#ffd43b"/><stop offset="1" stop-color="#ff8119"/></linearGradient>
+        <pattern id="dots" width="5" height="5" patternUnits="userSpaceOnUse"><circle cx="2" cy="2" r="1.1" fill="#932518" opacity=".23"/></pattern>
+        <g id="letters" text-anchor="middle" stroke-linejoin="round" paint-order="stroke">
+          <text x="282" y="106" textLength="405" lengthAdjust="spacingAndGlyphs" font-size="116">END OF THE</text>
+          <text x="273" y="236" textLength="485" lengthAdjust="spacingAndGlyphs" font-size="182">WORLD</text>
+        </g>
+      </defs>
+      <g fill="#ffd342" stroke="#24151e" stroke-width="6" stroke-linejoin="round">
+        <path d="m81 92-58-24 10-15zm4-20L54 19l21-5zm389 22 65-19-4 18zm-2-22 32-48 18 13z"/>
+      </g>
+      <use href="#letters" transform="translate(0 11)" stroke="#211421" stroke-width="23"/>
+      <use href="#letters" transform="translate(0 7)" stroke="#913525" stroke-width="13"/>
+      <use href="#letters" stroke="#211421" stroke-width="20" fill="#fff5cf"/>
+      <text x="273" y="236" text-anchor="middle" textLength="485" lengthAdjust="spacingAndGlyphs" font-size="182" fill="url(#sunset)">WORLD</text>
+      <use href="#letters" fill="url(#dots)"/>
+    </svg>
+  </h1>
+  <button id="play" class="primary" disabled><i></i><span>Loading…</span></button>
+  <div id="record"><svg><use href="#cup"/></svg><div>Best score<strong id="best">0</strong></div></div>
+  <button id="help"><b>?</b> How to play</button>
+</main>
+<div id="hud" hidden>
+  <div id="stats"><div id="health"><svg><use href="#heart"/></svg><div class="bar"><i></i></div><span></span></div>
+  <div id="score"></div></div>
+  <div id="wave"><strong></strong><div></div></div>
+  <div id="boss" hidden>The Rot King<div class="bar"><i></i></div></div>
+  <div id="loadout"></div>
+  <button id="dash"><svg><use href="#bolt"/></svg><span>Dash</span><small>Space</small></button>
+  <div id="toast"></div><div id="hurt"></div>
+  <div class="knob" id="knobL"></div><div class="knob" id="knobR"></div>
+</div>
+<nav>
+  <button id="auto" title="Auto aim and fire (F)" aria-label="Auto aim and fire" hidden><svg><use href="#target"/></svg></button>
+  <button id="sound" aria-label="Mute"><svg><use href="#volume"/></svg></button>
+  <button id="full" aria-label="Toggle fullscreen"><svg><use href="#expand"/></svg></button>
+  <button id="pause" aria-label="Pause" hidden><svg><use href="#pauseIcon"/></svg></button>
+</nav>
+<aside id="overlay" hidden><section>
+  <header></header><h2></h2>
+  <div id="instructions" hidden>
+    <p>Survive five waves and defeat the Rot King. Dodge the red warnings and grab crates to heal or refill your gear.</p>
+    <div><b>Move</b> WASD · left stick</div>
+    <div><b>Aim & fire</b> Hold mouse · right stick</div>
+    <div><b>Switch weapon</b> 1–5 · wheel · LB / RB</div>
+    <div><b>Dash & shock</b> Space · A</div>
+    <div><b>Auto aim & fire</b> F · Y · target icon</div>
+    <div><b>Pause</b> Esc · Start</div>
+    <p>On touchscreens, drag either half like a stick. Tap a weapon to equip it.</p>
+  </div>
+  <div id="options"></div>
+</section></aside>
+<script type="module" src="game.js"></script>
 </body>
 </html>

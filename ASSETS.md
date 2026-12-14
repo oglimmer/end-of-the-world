@@ -1,15 +1,21 @@
-# AI-generated assets
+# Game assets
 
-The art in this repo was made with AI tools. The code is written by hand (and with AI help) and is under the MIT license in `LICENSE`.
+The original concept art and character models were made with AI tools. The code is written by hand (and with AI help) and is under the MIT license in `LICENSE`.
 
 | Files | Made with | How |
 |---|---|---|
 | `assets/concept/**` (images) | Seedream (BytePlus ModelArk API, model `dola-seedream-5-5-261028`) | Text prompts in `pipeline/prompts/`, paid API account |
 | `assets/textures/ground.jpg` | Seedream | Downscaled from `assets/concept/tex/ground.png` |
 | `assets/raw/*.glb` | Tripo3D API v3 (model `v3.1-20260211`; rig and animations by Tripo) | Image-to-3D from the concept images, paid API credits |
-| `assets/models/*.glb` | Tripo3D output, then `pipeline/optimize.ts` | Simplified mesh, smaller textures |
+| `assets/textures/town.webp` | Seedream | Title art resized from `assets/concept/style/overview.png` |
+| `assets/models/{skitter,spitter,brute,king,scatter,arc,nova}.glb` | Blender | Procedural geometry and vertex colors from `pipeline/mutants.py` |
+| Other `assets/models/*.glb` | Tripo3D output, then `pipeline/optimize.ts` | Simplified mesh, smaller textures |
 
-Each image has a sidecar `.json` with its prompt and model.
+Each concept image has a sidecar `.json` with its prompt and model.
+
+## Fonts
+
+Bangers Regular and Barlow Condensed Bold are Latin WOFF2 subsets from Fontsource. The SIL Open Font License texts are included in `assets/fonts/`.
 
 ## Sound effects
 

@@ -1,32 +1,38 @@
 # End of the World
 
-A cute comic-style zombie shooter in the browser. Isometric 3D view, twin-stick controls. Three.js in one `index.html`, no build step.
+An isometric twin-stick shooter in the browser. Survive five waves in a ruined town and take down the Rot King and his remaining horde.
 
 ## Play
 
-The page must be served over HTTP (it loads models with `fetch`):
+Run `npm run dev` and open <http://localhost:8765>. The game uses Python's static HTTP server and loads Three.js from unpkg. No build step is required.
 
-```sh
-npm run dev        # python3 -m http.server 8765
-```
-
-Open <http://localhost:8765>.
-
-| | Controller | Keyboard + mouse | Touch (phone) |
+| Action | Controller | Keyboard and mouse | Touch |
 |---|---|---|---|
-| Move | Left stick | WASD | Thumb on left half |
-| Aim + shoot | Right stick (shoots while pushed) | Mouse aims, hold button to shoot | Thumb on right half (shoots while pushed) |
-| Restart | A | Click | Tap |
+| Move | Left stick | WASD | Drag left half |
+| Aim and fire | Right stick | Aim with mouse, hold left button | Drag right half |
+| Dash and shock | A | Space or right click | Dash button |
+| Change weapons | LB / RB | 1–5, Q / E or wheel | Tap weapon |
+| Toggle automatic aim and fire | Y | F | Target icon |
+| Pause | Start | Esc or P | Pause button |
+| Select | D-pad up/down and A | Click, arrows and Enter, or 1–3 for perks | Tap |
 
-- Big zombies split into 3 small ones. Small ones leave a corpse.
-- Walk over an **MG3** box: a machine gun for 30 seconds.
-- Movement accelerates and brakes, with gradual body turns and a smooth follow camera. A light stick push walks slowly; aiming stays immediate. Animation pace follows movement speed, including backpedaling.
+## Surviving the horde
 
-Run the movement checks with `npm test`. Speed, acceleration, braking and turn rates are tuned near the top of `index.html`; the shared motion helpers live in `movement.js`.
+- Zombies split into three minis. Skitters zigzag, flying Spitters keep their distance, and Brutes charge along the red lanes. The Rot King alternates charges with projectile fans and speeds up below half health.
+- Dash through danger to avoid damage and shock nearby enemies at takeoff. The yellow stripes mark the edge of the arena.
+- The pistol has unlimited shots. Switch to the MG3 for rapid fire, Scatter for a short fan of pellets, Arc to chain through four targets, or Nova for area damage. Empty weapons switch back to the pistol.
+- Walk over gold boxes for ammunition or green crosses for health. Pick one perk between waves. Each new wave also restores 10 HP and some ammo.
+- Chain kills within 2.5 seconds to score up to 5× points. Taking a hit breaks the chain. Best score, sound and auto-fire preferences are saved in the browser.
+
+## Development
+
+Run `npm test` for motion, combat, and full-run tests. `arena.js` contains the rules and tuning, `movement.js` handles motion, and `game.js` connects the simulation to Three.js, sound, inputs and menus.
 
 ## Make assets
 
-Art comes from Seedream (images) and Tripo3D (3D models). See `ASSETS.md` for the terms.
+The seven new toy models are generated locally with Blender. Run `blender -b -P pipeline/mutants.py` from the repository root to regenerate them. The script exports selected meshes and leaves the original scene objects intact.
+
+The original asset pipeline uses Seedream and Tripo3D. See `ASSETS.md` for provenance and licenses.
 
 ```sh
 npm install
