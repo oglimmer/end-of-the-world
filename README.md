@@ -2,6 +2,8 @@
 
 An isometric twin-stick shooter in the browser. Survive five waves in a ruined town and take down the Rot King and his remaining horde.
 
+![Survivor, zombie, Skitter, Spitter, Brute and Rot King in the game renderer](docs/monster-lineup.jpg)
+
 ## Play
 
 Run `npm run dev` and open <http://localhost:8765>. The game uses Python's static HTTP server and loads Three.js from unpkg. No build step is required.
@@ -30,9 +32,11 @@ Run `npm test` for motion, combat, and full-run tests. `arena.js` contains the r
 
 ## Make assets
 
-The seven new toy models are generated locally with Blender. Run `blender -b -P pipeline/mutants.py` from the repository root to regenerate them. The script exports selected meshes and leaves the original scene objects intact.
+The Scatter, Arc and Nova models are generated locally with Blender. Run `blender -b -P pipeline/mutants.py` from the repository root to regenerate them. The script exports selected meshes and leaves the original scene objects intact.
 
-The original asset pipeline uses Seedream and Tripo3D. See `ASSETS.md` for provenance and licenses.
+All four new monsters use the original zombie and survivor concept images as Seedream references. Tripo creates a textured model for each, plus a rig and walk cycle for the Brute and Rot King. Optimization adds the Skitter’s scuttle and Spitter’s wing motion from `pipeline/creature-motion.ts`. Those motions are fitted to the checked-in meshes and may need adjustment if you regenerate the geometry.
+
+To rebuild from existing raw assets without API calls, run `npm run optimize -- <id>` for `skitter`, `spitter`, `brute` or `king`. The concept and Tripo generation steps below incur charges. See `ASSETS.md` for provenance and licenses.
 
 ```sh
 npm install

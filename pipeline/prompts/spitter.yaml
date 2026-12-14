@@ -1,0 +1,5 @@
+id: spitter
+refs: [assets/concept/zombie.png, assets/concept/survivor.png]
+prompt: >-
+  One square 3D studio render. Make a flying mutant in exactly the same cute chibi toy series as the reference characters. The Spitter is a small lavender purple bat zombie with an oversized almost spherical head, two pointy ears, ONE very large sleepy cream cyclops eye under a droopy heavy purple eyelid with tiny dark pupil, freckles, two goofy ivory teeth, and a round O-shaped mouth with lime green drool at one corner. Tiny plum belly with a tattered grey shirt collar, two tiny dangling purple feet. A symmetrical pair of chunky scalloped bat wings extending horizontally out to either side, dusky plum edges and lighter purple membrane, fully spread, distinctly separate from ears and feet. Match the first reference's sleepy goofy expression and the same subtly mottled skin, fabric, soft matte surfaces and toy proportions. Soft studio light, front view straight at camera. Entire wing span in frame. One character only, floating with no ground, plain pale grey background, no effects, no text, no shadows, no gore.
+budget_tris: 7000

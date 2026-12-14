@@ -3,6 +3,10 @@
     "file": "models/barricade.glb",
     "tris": 3974
   },
+  "brute": {
+    "file": "models/brute.glb",
+    "tris": 8500
+  },
   "car": {
     "file": "models/car.glb",
     "tris": 4000
@@ -14,6 +18,18 @@
   "fire_barrel": {
     "file": "models/fire_barrel.glb",
     "tris": 4000
+  },
+  "king": {
+    "file": "models/king.glb",
+    "tris": 10994
+  },
+  "skitter": {
+    "file": "models/skitter.glb",
+    "tris": 6498
+  },
+  "spitter": {
+    "file": "models/spitter.glb",
+    "tris": 7000
   },
   "street_lamp": {
     "file": "models/street_lamp.glb",

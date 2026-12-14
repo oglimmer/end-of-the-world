@@ -1,4 +1,5 @@
-"""Rebuild the toy monsters and power-ups with blender -b -P pipeline/mutants.py."""
+"""Rebuild the toy weapons with blender -b -P pipeline/mutants.py."""
+import sys
 import bpy
 import bmesh
 from math import sin, cos, pi
@@ -167,14 +168,21 @@ def build():
     for ob in selected:
         ob.select_set(False)
     try:
-        for name,make in [('skitter',skitter),('spitter',spitter),('brute',brute),('king',lambda:brute(True)),
-                          *[(n,lambda n=n:blaster(n)) for n in ('scatter','arc','nova')]]:
+        # Keep the original prototypes available without overwriting Tripo assets.
+        if '--prototypes' in sys.argv:
+            folder = OUT.parent / 'prototypes'
+            models = [('skitter',skitter),('spitter',spitter),('brute',brute),('king',lambda:brute(True))]
+        else:
+            folder = OUT
+            models = [(n,lambda n=n:blaster(n)) for n in ('scatter','arc','nova')]
+        folder.mkdir(parents=True, exist_ok=True)
+        for name,make in models:
             objects = []
             try:
                 make()
                 for ob in objects:
                     ob.select_set(True)
-                bpy.ops.export_scene.gltf(filepath=str(OUT/(name+'.glb')),use_selection=True,
+                bpy.ops.export_scene.gltf(filepath=str(folder/(name+'.glb')),use_selection=True,
                                           export_all_vertex_colors=True)
             finally:
                 for ob in objects:

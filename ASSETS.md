@@ -1,6 +1,6 @@
 # Game assets
 
-The original concept art and character models were made with AI tools. The code is written by hand (and with AI help) and is under the MIT license in `LICENSE`.
+The concept art and character models were made with AI tools. The code is written by hand (and with AI help) and is under the MIT license in `LICENSE`.
 
 | Files | Made with | How |
 |---|---|---|
@@ -8,8 +8,8 @@ The original concept art and character models were made with AI tools. The code 
 | `assets/textures/ground.jpg` | Seedream | Downscaled from `assets/concept/tex/ground.png` |
 | `assets/raw/*.glb` | Tripo3D API v3 (model `v3.1-20260211`; rig and animations by Tripo) | Image-to-3D from the concept images, paid API credits |
 | `assets/textures/town.webp` | Seedream | Title art resized from `assets/concept/style/overview.png` |
-| `assets/models/{skitter,spitter,brute,king,scatter,arc,nova}.glb` | Blender | Procedural geometry and vertex colors from `pipeline/mutants.py` |
-| Other `assets/models/*.glb` | Tripo3D output, then `pipeline/optimize.ts` | Simplified mesh, smaller textures |
+| `assets/models/{scatter,arc,nova}.glb` | Blender | Procedural geometry and vertex colors from `pipeline/mutants.py` |
+| Other `assets/models/*.glb` | Tripo3D output, then `pipeline/optimize.ts` | Simplified mesh, smaller textures, local animation for Skitter and Spitter via `pipeline/creature-motion.ts` |
 
 Each concept image has a sidecar `.json` with its prompt and model.
 

@@ -1,0 +1,12 @@
+{
+  "id": "king",
+  "prompt": "Square 3D studio character art. Create ONE final boss in the same chibi collectible game as the two references. The Rot King is the first zombie turned into a giant goofy royal bully. Warm raspberry red skin, oversized round head with little ears, sleepy yellow cream eyes with tiny dark pupils under massive scowling brows, crooked open mouth and four square ivory teeth. Very prominent chunky golden five point crown with ruby gemstones on top of his bald head. Huge barrel chest, pot belly, oversized red fists, short strong legs, big red bare feet. Ragged burgundy royal tunic with cream fluffy ermine collar, brown belt with big gold buckle, gold wrist cuffs and torn dark trousers. Short sleeves, no cape. Like reference one, soft toy shapes, warm diffuse light, subtle skin freckles, convincing matte fabric and scuffed painted details. Cute and imperious, no gore. Full body front view, symmetrical neutral A-pose for rigging, legs apart and hands clearly away from body. One figure isolated on pale grey background. No text, logo, props or shadow.",
+  "refs": [
+    "assets/concept/zombie.png",
+    "assets/concept/survivor.png"
+  ],
+  "model": "dola-seedream-5-5-261028",
+  "seed": null,
+  "size": "2K",
+  "createdAt": "2026-12-14T00:22:01.023Z"
+}

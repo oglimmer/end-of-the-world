@@ -1,0 +1,12 @@
+{
+  "id": "brute",
+  "prompt": "Square image of ONE full body character from the exact same cute 3D figurine game as the two references. Design the first zombie's big brother, the Brute, a stocky charging mutant with dusty turquoise blue skin, huge round bald head, tiny ears, sleepy cream eyes with tiny dark pupils, furrowed brows, broad mouth and two goofy lower tusks. A pair of chunky short curved ivory bull horns emerge from his temples, pointing upward. Exaggerated broad shoulders and big heavy fists, short sturdy separated legs with blue bare feet. Torn sleeveless dark navy work shirt with faded orange safety stripes, ripped brown pants like the original, leather wrist cuffs with metal studs. Same smooth rounded matte shapes, subtle skin freckles, worn fabric, warm soft studio light as references. Adorable and grumpy. Full body facing camera, front view standing upright in a relaxed symmetrical A pose, arms slightly out to the sides with clear space between fists and torso. Neutral pale grey seamless background, no ground shadow, no props, no other characters, no text, no gore.",
+  "refs": [
+    "assets/concept/zombie.png",
+    "assets/concept/survivor.png"
+  ],
+  "model": "dola-seedream-5-5-261028",
+  "seed": null,
+  "size": "2K",
+  "createdAt": "2026-12-14T00:20:17.267Z"
+}

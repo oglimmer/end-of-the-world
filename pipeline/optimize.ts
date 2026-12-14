@@ -8,6 +8,7 @@ import { MeshoptEncoder, MeshoptSimplifier } from 'meshoptimizer';
 import sharp from 'sharp';
 import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { loadPrompt } from './prompt';
+import { addCreatureMotion } from './creature-motion';
 
 export function triangles(doc: Document): number {
   let n = 0;
@@ -57,6 +58,7 @@ async function main() {
     .registerDependencies({ 'meshopt.encoder': MeshoptEncoder });
   const doc = await io.read(src);
   const r = await optimize(doc, p.budget_tris ?? 10000, p.texture_size ?? 1024);
+  addCreatureMotion(doc, id);
   doc.createExtension(EXTMeshoptCompression).setRequired(true).setEncoderOptions({
     method: EXTMeshoptCompression.EncoderMethod.QUANTIZE,
   });

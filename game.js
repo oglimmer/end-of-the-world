@@ -104,7 +104,8 @@ async function loadModel(id, height, toy = false) {
       if (o.isSkinnedMesh) o.frustumCulled = false; // skinned bounds don't follow the animation
     });
     if (toy) return root;
-    const box = new THREE.Box3().setFromObject(root);
+    // Measure the rest pose so extended wing and foot motions do not shrink the body.
+    const box = new THREE.Box3().setFromObject(root, id === 'spitter' || id === 'skitter');
     root.scale.setScalar(height / (box.max.y - box.min.y));
     root.position.y = -box.min.y * root.scale.y;
     root.rotation.y = -Math.PI / 2; // Tripo characters face +X; the game uses +Z as forward
@@ -133,7 +134,7 @@ function pointBone(bone, child, dir) {
 }
 const arm = (root, side) => ['Upperarm', 'Forearm', 'Hand'].map(n => root.getObjectByName(`${side}_${n}`));
 const clip = (clips, name) => clips.find(c => c.name.toLowerCase().includes(name)) ?? clips[0];
-const toyIds = ['skitter', 'spitter', 'brute', 'king', 'scatter', 'arc', 'nova'];
+const enemyHeights = { zombie: 1.5, skitter: 1.23, spitter: 1.53, brute: 2.26, king: 3.14 };
 
 // end-of-the-world props (Tripo models), cover and decorative perimeter.
 // A missing model falls back to a simple shape.
@@ -146,12 +147,13 @@ const PROPS = [
   ['street_lamp', 3.0, [new THREE.CylinderGeometry(0.1, 0.1, 3, 8), 0x555555, 1.5]],
   ['crates', 1.3, [new THREE.BoxGeometry(1, 1.3, 1), 0xb07a45, 0.65]],
 ];
-const [survivorModel, zombieModel, propModels, toyEntries] = await Promise.all([
+const [survivorModel, enemyEntries, propModels, toyEntries] = await Promise.all([
   loadModel('survivor', 1.6),
-  loadModel('zombie', 1.5),
+  Promise.all(Object.entries(enemyHeights).map(async ([id, height]) => [id, await loadModel(id, height)])),
   Promise.all(PROPS.map(([id, h]) => loadModel(id, h))),
-  Promise.all(toyIds.map(async id => [id, await loadModel(id, null, true)])),
+  Promise.all(weapons.slice(2).map(async ({ id }) => [id, await loadModel(id, null, true)])),
 ]);
+const enemyModels = Object.fromEntries(enemyEntries);
 const toys = Object.fromEntries(toyEntries);
 
 const disk = new THREE.CircleGeometry(1, 32);
@@ -527,25 +529,25 @@ function piece(parent, geo, material, x, y, z, w, h = w, d = w) {
 function makeView(o) {
   const holder = new THREE.Group(),
     mats = [];
-  let model, mixer, arms, wings, lane;
+  let model, mixer, arms, lane;
   if (o.kind) {
     const zombie = ['zombie', 'mini'].includes(o.kind);
-    const source = zombie ? zombieModel : toys[o.kind];
+    const source = enemyModels[zombie ? 'zombie' : o.kind];
     model = source ? cloneSkinned(source) : new THREE.Mesh(orb, toon(0x71a348));
     if (o.kind === 'mini') model.scale.setScalar(0.55);
-    if (o.kind === 'king') model.scale.setScalar(1.37);
+    // Tripo's walk lowers the hips from the bind pose on these two rigs.
+    if (o.kind === 'brute' || o.kind === 'king') model.position.y = enemyHeights[o.kind] * 0.05;
     model.traverse(m => {
       if (!m.isMesh) return;
       m.material = m.material.clone();
       mats.push(m.material);
     });
-    if (zombie && source?.animations.length) {
+    if (source?.animations.length) {
       mixer = new THREE.AnimationMixer(model);
-      const walk = mixer.clipAction(clip(source.animations, 'walk')).play();
-      walk.time = Math.random() * walk.getClip().duration;
-      arms = [arm(model, 'L'), arm(model, 'R')];
+      const action = mixer.clipAction(source.animations[0]).play();
+      action.time = Math.random() * action.getClip().duration;
+      if (zombie) arms = [arm(model, 'L'), arm(model, 'R')];
     }
-    wings = ['WingL', 'WingR'].map(n => model.getObjectByName(n));
     holder.add(model);
     decal(holder, shade, o.radius * 1.14);
     if (['brute', 'king', 'spitter'].includes(o.kind)) lane = piece(holder, box, warning, 0, 0.044, 4, 1, 0.014, 8);
@@ -568,7 +570,7 @@ function makeView(o) {
     if (o.hostile) decal(holder, bright(0xc7ff47), 0.24, ring);
   }
   scene.add(holder);
-  const view = { holder, model, mixer, mats, arms, wings, lane };
+  const view = { holder, model, mixer, mats, arms, lane };
   views.set(o, view);
   return view;
 }
@@ -602,7 +604,7 @@ function sync(dt) {
     }
   }
   for (const o of active) {
-    const { holder, model, mixer, mats, arms, wings, lane } = views.get(o) ?? makeView(o);
+    const { holder, model, mixer, mats, arms, lane } = views.get(o) ?? makeView(o);
     holder.position.set(o.x, 0, o.z);
     if (!o.kind) {
       if (model) {
@@ -619,7 +621,8 @@ function sync(dt) {
       lane.scale.set(o.ranged ? 0.27 : o.radius * 2, 0.014, length);
     }
     const speed = Math.hypot(o.velocity.x, o.velocity.z);
-    if (mixer) {
+    if (arms) {
+      // Only the original shamblers reach towards the survivor.
       mixer.update((dt * speed) / (3 * model.scale.x));
       const fwd = new THREE.Vector3(Math.sin(o.face), -0.15, Math.cos(o.face)).normalize();
       for (const [up, fore, hand] of arms) {
@@ -627,15 +630,15 @@ function sync(dt) {
         pointBone(fore, hand, fwd);
       }
     } else if (o.kind === 'spitter') {
-      model.position.y = 1.15 + Math.sin(o.age * 5) * 0.135;
-      wings.forEach((wing, i) => {
-        if (wing) wing.rotation.z = (i ? 1 : -1) * Math.sin(o.age * 16) * 0.66;
-      });
+      mixer?.update(dt);
+      model.position.y = 0.43 + Math.sin(o.age * 5) * 0.135;
+    } else if (o.kind === 'skitter') {
+      mixer?.update(dt * speed / monsters.skitter.speed);
+      model.rotation.z = Math.cos(o.age * 22) * 0.007 * speed;
     } else {
-      const phase = o.age * (o.kind === 'skitter' ? 22 : 10);
-      model.position.y = Math.abs(Math.sin(phase)) * 0.035 * Math.min(3, speed);
-      model.rotation.z = Math.cos(phase) * 0.07;
-      model.rotation.x = o.wind ? -0.24 : o.rush ? 0.34 : 0;
+      // Keep the walk readable when a Brute or the King breaks into a charge.
+      mixer?.update(dt * Math.min(1.8, speed / monsters[o.kind].speed));
+      model.rotation.x = o.wind ? -0.14 : o.rush ? 0.29 : 0;
     }
     for (const m of mats) {
       m.emissive.setHex(o.flash > 0 ? 0xffffff : o.wind ? 0x9c102a : o.slow > 0 ? 0x007eae : 0);

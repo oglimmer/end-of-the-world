@@ -1,0 +1,5 @@
+id: skitter
+refs: [assets/concept/zombie.png, assets/concept/survivor.png]
+prompt: >-
+  Square studio character render. Design ONE new tiny mutant enemy, the Skitter, in exactly the same cute 3D collectible toy game series as both references. Use the first reference's silly sleepy zombie face, cream eyes with tiny dark pupils, broad sagging eyelids and two buck teeth. Turn it into a fast little red crab zombie. A huge round coral red zombie head nearly as big as its entire body with little ears, three stubby orange mohawk spikes over its head, and an open grumpy mouth. Below the head is a squat beetle body in torn charcoal cloth with three chunky bent segmented red crab legs per side, dark burgundy feet, clearly visible sideways. No arms, no pincers. Soft rounded clay forms with subtle painted freckles and edge wear, the same smooth skin, cloth, and gentle studio lighting as the references. Make the eyes readable from above. Single whole creature, centered, slightly elevated front three-quarter view, all six feet in frame. Plain pale grey seamless background. No floor shadow, accessories, writing, other characters, or gore.
+budget_tris: 6500
