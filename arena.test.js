@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { Arena, choices, impact, monsters, RADIUS, waves, weapons } from './arena.js';
+import { Arena, choices, impact, monsters, RADIUS, waveAt, waves, weapons } from './arena.js';
 
 const idle = { move: { x: 0, z: 0 } };
 function emptyArena() {
@@ -27,6 +27,8 @@ test('swept shots hit the closest body, including a target inside the muzzle', (
 
 test('scatter consumes one charge per fan and falls back to infinite pistol', () => {
   const g = emptyArena();
+  g.owned.fill(true);
+  g.refill(1);
   g.ammo[2] = 1;
   g.equip(2);
   g.shoot();
@@ -48,6 +50,7 @@ test('Arc chains once per target and Nova has a limited blast radius', () => {
     const g = emptyArena();
     const group = [0, 2, 4, 6, 8].map(x => g.spawn('brute', { x, z: 2 }));
     g.aim = 0;
+    g.ammo[weapon] = 1;
     g.equip(weapon);
     g.shoot();
     g.updateShots(0.2);
@@ -125,7 +128,7 @@ test('healing is capped, ammunition is replenished and death stops play', () => 
   g.ammo[1] = 0;
   g.drops = [
     { x: 0, z: 0, heal: true },
-    { x: 0, z: 0, heal: false },
+    { x: 0, z: 0, heal: false, weapon: 1 },
   ];
   g.tick(0.01, idle);
   assert.equal(g.hp, 100);
@@ -137,12 +140,38 @@ test('healing is capped, ammunition is replenished and death stops play', () => 
   assert.equal(g.phase, 'lost');
 });
 
-test('a seeded run can clear all five waves, including the king, inside the arena', () => {
+test('the run starts with only the pistol and a weapon crate gives a full weapon', () => {
+  const g = emptyArena();
+  assert.deepEqual(g.ammo.slice(1), [0, 0, 0, 0]);
+  g.refill(1);
+  assert.deepEqual(g.ammo.slice(1), [0, 0, 0, 0]);
+  g.drops.push({ x: 0, z: 0, heal: false, weapon: 2 });
+  g.tick(0.01, idle);
+  assert.equal(g.ammo[2], weapons[2].ammo);
+  assert.equal(g.weapon, 2);
+  g.ammo[2] = 0;
+  g.refill(1);
+  assert.equal(g.ammo[2], weapons[2].ammo);
+});
+
+test('waves never end: a king every fifth wave and tougher monsters', () => {
+  assert.equal(waveAt(4), waves[4]);
+  for (let i = 5; i < 40; i++) {
+    const w = waveAt(i);
+    assert.ok(w.pack.length > 0 && w.batch > 0);
+    assert.equal(w.pack.includes('k'), i % 5 === 4);
+  }
+  const g = emptyArena();
+  g.wave = 9;
+  assert.ok(g.spawn('zombie', { x: 3, z: 0 }).hp > monsters.zombie.hp);
+});
+
+test('a seeded run can clear the first five waves, including the king, inside the arena', () => {
   let seed = 1;
   const g = new Arena(() => (seed = (seed * 16807) % 2147483647) / 2147483647);
   let sawBoss = false;
-  for (let i = 0; i < 180 * 60 && g.phase !== 'won'; i++) {
-    if (g.phase === 'upgrade') g.choose(choices[g.wave][0]);
+  for (let i = 0; i < 180 * 60 && g.wave < 5 && g.phase !== 'lost'; i++) {
+    if (g.phase === 'upgrade') g.choose(choices[g.wave % choices.length][0]);
     const a = g.time * 0.85;
     g.tick(1 / 60, { move: { x: Math.cos(a), z: Math.sin(a) }, auto: true, dash: true });
     g.events.length = 0;
@@ -150,8 +179,6 @@ test('a seeded run can clear all five waves, including the king, inside the aren
     assert.ok(Math.hypot(g.player.x, g.player.z) <= RADIUS + 1e-8);
   }
   assert.ok(sawBoss);
-  assert.equal(g.phase, 'won');
-  assert.equal(g.remaining, 0);
-  assert.equal(g.wave, 4);
+  assert.equal(g.wave, 5);
   assert.ok(g.score > 0);
 });

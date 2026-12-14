@@ -1,6 +1,6 @@
 # End of the World
 
-An isometric twin-stick shooter in the browser. Survive five waves in a ruined town and take down the Rot King and his remaining horde.
+An isometric twin-stick shooter in the browser. Survive endless waves in a ruined town. The Rot King comes back every fifth wave, and each wave after the fifth is tougher.
 
 ![Survivor, zombie, Skitter, Spitter, Brute and Rot King in the game renderer](docs/monster-lineup.jpg)
 
@@ -22,8 +22,8 @@ Run `npm run dev` and open <http://localhost:8765>. The game uses Python's stati
 
 - Zombies split into three minis. Skitters zigzag, flying Spitters keep their distance, and Brutes charge along the red lanes. The Rot King alternates charges with projectile fans and speeds up below half health.
 - Dash through danger to avoid damage and shock nearby enemies at takeoff. The yellow stripes mark the edge of the arena.
-- The pistol has unlimited shots. Switch to the MG3 for rapid fire, Scatter for a short fan of pellets, Arc to chain through four targets, or Nova for area damage. Empty weapons switch back to the pistol.
-- Walk over gold boxes for ammunition or green crosses for health. Pick one perk between waves. Each new wave also restores 10 HP and some ammo.
+- You start with only the pistol, which has unlimited shots. Monsters drop the other weapons. Switch to the MG3 for rapid fire, Scatter for a short fan of pellets, Arc to chain through four targets, or Nova for area damage. Empty weapons switch back to the pistol.
+- Walk over weapon crates (the ring shows the weapon color) to get that weapon with full ammo, or green crosses for health. Pick one perk between waves. Each new wave also restores 10 HP and some ammo.
 - Chain kills within 2.5 seconds to score up to 5× points. Taking a hit breaks the chain. Best score, sound and auto-fire preferences are saved in the browser.
 
 ## Development

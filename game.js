@@ -5,7 +5,7 @@ import { clone as cloneSkinned } from 'three/addons/utils/SkeletonUtils.js';
 import { OutlineEffect } from 'three/addons/effects/OutlineEffect.js';
 import { stickInput } from './movement.js';
 
-import { Arena, RADIUS, cover, weapons, waves, perks, choices, monsters } from './arena.js';
+import { Arena, RADIUS, cover, weapons, waveAt, perks, choices, monsters } from './arena.js';
 
 const $ = selector => document.querySelector(selector);
 const knobL = $('#knobL'),
@@ -182,14 +182,17 @@ function prop(id, x, z, angle) {
   shadow.position.set(x, 0.012, z);
 }
 cover.forEach(([id, x, z], i) => prop(id, x, z, i * 2.7));
-for (let i = 0; i < 32; i++) {
-  const a = (i * Math.PI) / 16,
-    r = 16 + (i % 3) * 1.5;
+// Junk wall just outside the rim; more pieces for a bigger arena.
+const junk = Math.round(RADIUS * 2.5);
+for (let i = 0; i < junk; i++) {
+  const a = (i * 2 * Math.PI) / junk,
+    r = RADIUS + 3 + (i % 3) * 1.5;
   prop(PROPS[i % 6][0], Math.sin(a) * r, Math.cos(a) * r, -a);
 }
 const paint = flat(0xffcd48, 0.8);
-for (let i = 0; i < 80; i++) {
-  const a = (i * Math.PI) / 40;
+const stripes = Math.round(RADIUS * 6);
+for (let i = 0; i < stripes; i++) {
+  const a = (i * 2 * Math.PI) / stripes;
   const stripe = decal(scene, paint, 1, new THREE.PlaneGeometry(0.72, 0.18));
   stripe.rotation.order = 'YXZ';
   stripe.rotation.y = a + 0.5;
@@ -338,7 +341,7 @@ addEventListener('wheel', e => {
   if (mode === 'play' && e.deltaY) game.cycle(Math.sign(e.deltaY));
 });
 // touch: floating twin sticks. Left half of the screen moves, right half aims + fires.
-const TOUCH_R = 55; // px for a full push
+const TOUCH_R = 80; // px for a full push
 const touchSticks = {}; // side -> { id, x0, y0, x, y }
 
 function knob(side, t) {
@@ -574,7 +577,7 @@ function makeView(o) {
     decal(holder, shade, o.radius * 1.14);
     if (['brute', 'king', 'spitter'].includes(o.kind)) lane = piece(holder, box, warning, 0, 0.044, 4, 1, 0.014, 8);
   } else if ('heal' in o) {
-    const color = o.heal ? 0x55ff9a : 0xffda30;
+    const color = o.heal ? 0x55ff9a : weapons[o.weapon].color;
     model = pickupModel(o.heal, color);
     holder.add(model);
     decal(holder, shade, 0.57);
@@ -685,7 +688,7 @@ function events(dt) {
   let hit = false, kill = false;
   for (const e of game.events) {
     if (e.type === 'wave') {
-      toast('Wave ' + (game.wave + 1) + '  /  ' + waves[game.wave].name);
+      toast('Wave ' + (game.wave + 1) + '  /  ' + waveAt(game.wave).name);
       tone(220, 780, 0.42);
     } else if (e.type === 'fire') {
       const flash = new THREE.Mesh(orb, bright(e.color));
@@ -724,7 +727,7 @@ function events(dt) {
     } else if (e.type === 'spit') tone(360, 100, 0.18);
     else if (e.type === 'pickup') {
       play('pickup');
-      toast(e.heal ? '+25 HP' : 'Ammo refill');
+      toast(e.heal ? '+25 HP' : weapons[e.weapon].name + '!');
     }
   }
   // Keep every visual burst, but play one cue for the whole volley.
@@ -791,11 +794,11 @@ function hud() {
   label($('#health span'), game.hp);
   $('#health i').style.width = (game.hp / game.maxHP) * 100 + '%';
   label($('#score'), game.score.toLocaleString() + ' pts' + (game.combo > 1 ? '   ×' + game.combo : ''));
-  label($('#wave strong'), 'Wave ' + (game.wave + 1) + ' / ' + waves.length);
+  label($('#wave strong'), 'Wave ' + (game.wave + 1));
   label($('#wave div'), game.kills + ' kills   ·   ' + game.remaining + ' left');
   const boss = game.enemies.find(e => e.kind === 'king');
   $('#boss').hidden = !boss;
-  if (boss) $('#boss i').style.width = (boss.hp / monsters.king.hp) * 100 + '%';
+  if (boss) $('#boss i').style.width = (boss.hp / boss.maxHp) * 100 + '%';
   $('#dash').disabled = game.cooldown > 0;
   label($('#dash span'), game.cooldown > 0 ? game.cooldown.toFixed(1) + 's' : 'Dash');
   $('#toast').style.opacity = game.time < toastUntil ? 1 : 0;
@@ -858,7 +861,7 @@ function title() {
 }
 function pause() {
   if (mode === 'play')
-    menu('pause', 'Wave ' + (game.wave + 1) + '  /  ' + waves[game.wave].name, 'Paused', [
+    menu('pause', 'Wave ' + (game.wave + 1) + '  /  ' + waveAt(game.wave).name, 'Paused', [
       ['Resume', () => setMode('play')],
       ['Restart run', start],
       ['Main menu', title],
@@ -872,7 +875,7 @@ function finish() {
       'upgrade',
       'Wave ' + (game.wave + 1) + ' clear  ·  +10 HP & ammo',
       'Pick a perk',
-      choices[game.wave].map(index => [
+      choices[game.wave % choices.length].map(index => [
         perks[index].name,
         () => {
           game.choose(index);
@@ -882,15 +885,13 @@ function finish() {
       ]),
     );
   } else {
-    const won = game.phase === 'won';
-    if (won) tone(260, 1040, 1, 0.22);
-    else play('game_over');
+    play('game_over');
     best = Math.max(best, game.score);
     save('best', best);
     menu(
       game.phase,
-      game.kills + ' kills · ' + game.score.toLocaleString() + ' pts · Best ' + best.toLocaleString(),
-      won ? 'Town saved!' : 'Overrun!',
+      'Wave ' + (game.wave + 1) + ' · ' + game.kills + ' kills · ' + game.score.toLocaleString() + ' pts · Best ' + best.toLocaleString(),
+      'Overrun!',
       [
         ['Play again', start],
         ['Main menu', title],

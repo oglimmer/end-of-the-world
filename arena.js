@@ -1,6 +1,6 @@
 import { moveTowardsVelocity, turnTowards } from './movement.js';
 
-export const RADIUS = 13;
+export const RADIUS = 18;
 export const weapons = [
   { id: 'pistol', name: 'Pistol', ammo: Infinity, damage: 9, rate: 5, color: 0xffdd66 },
   { id: 'mg3', name: 'MG3', ammo: 90, damage: 6, rate: 17, color: 0xff9743 },
@@ -25,6 +25,17 @@ export const waves = [
   { name: 'Overrun', pack: 'sbzfssbfzzssbffbszsfszbzsbfsszfs', interval: 2.5, batch: 4 },
   { name: 'The Rot King', pack: 'kssfzbsfszbsffssb', interval: 2.8, batch: 2 },
 ];
+// Waves past the scripted five are endless: bigger packs, tougher monsters, a king every 5th wave.
+export function waveAt(i) {
+  if (i < waves.length) return waves[i];
+  const base = waves[3].pack,
+    n = Math.min(60, 16 + 3 * i);
+  const pack = Array.from({ length: n }, (_, k) => base[(k * 7 + i) % base.length]).join('');
+  return i % 5 === 4
+    ? { name: 'The Rot King returns', pack: 'k' + pack.slice(0, n / 2), interval: 2.6, batch: 3 }
+    : { name: 'Endless ' + (i + 1), pack, interval: 2.4, batch: Math.min(6, 4 + Math.floor((i - 5) / 5)) };
+}
+export const toughness = i => 1 + 0.15 * Math.max(0, i - waves.length + 1);
 const types = { z: 'zombie', s: 'skitter', f: 'spitter', b: 'brute', k: 'king' };
 
 export const perks = [
@@ -147,7 +158,9 @@ export class Arena {
     this.power = this.rate = 1;
     this.recharge = 2.5;
     this.shock = 20;
-    this.ammo = weapons.map(w => w.ammo);
+    // Only the pistol at the start. Other weapons drop from monsters.
+    this.owned = weapons.map((w, i) => !i);
+    this.ammo = weapons.map((w, i) => (i ? 0 : w.ammo));
     this.weapon = 0;
     this.time = this.score = this.kills = this.combo = this.streak = 0;
     this.dash = this.cooldown = this.hurt = this.fire = 0;
@@ -164,7 +177,7 @@ export class Arena {
   }
   refill(fraction) {
     weapons.forEach((w, i) => {
-      this.ammo[i] = Math.min(w.ammo, this.ammo[i] + Math.ceil(w.ammo * fraction));
+      if (this.owned[i]) this.ammo[i] = Math.min(w.ammo, this.ammo[i] + Math.ceil(w.ammo * fraction));
     });
   }
   nextWave() {
@@ -173,7 +186,7 @@ export class Arena {
     this.shots = [];
     this.drops = [];
     this.spawned = 0;
-    this.remaining = [...waves[this.wave].pack].reduce((n, c) => n + (c === 'z' ? 4 : 1), 0);
+    this.remaining = [...waveAt(this.wave).pack].reduce((n, c) => n + (c === 'z' ? 4 : 1), 0);
     this.timer = 1.8;
     this.dash = this.cooldown = this.streak = this.fire = this.combo = 0;
     this.hurt = 0.65;
@@ -183,7 +196,7 @@ export class Arena {
     this.emit('wave', this.player);
   }
   choose(index) {
-    if (this.phase !== 'upgrade' || !choices[this.wave].includes(index)) return;
+    if (this.phase !== 'upgrade' || !choices[this.wave % choices.length].includes(index)) return;
     perks[index].apply(this);
     this.heal(10);
     this.refill(0.3);
@@ -200,7 +213,7 @@ export class Arena {
     this.equip(i);
   }
   spawnNext() {
-    const wave = waves[this.wave],
+    const wave = waveAt(this.wave),
       n = this.spawned++;
     const kind = types[wave.pack[n]];
     const angle = n < 2 ? (n ? -0.55 : Math.PI + 0.65) : this.random() * Math.PI * 2;
@@ -213,9 +226,12 @@ export class Arena {
     this.spawn(kind, pos);
   }
   spawn(kind, pos) {
+    const maxHp = monsters[kind].hp * toughness(this.wave);
     const e = {
       ...pos,
       ...monsters[kind],
+      hp: maxHp,
+      maxHp,
       kind,
       face: bearing(pos, this.player),
       velocity: point(),
@@ -417,7 +433,8 @@ export class Arena {
       for (let i = 0; i < 3; i++) this.spawn('mini', offset(e, (i * 2 * Math.PI) / 3, 0.6));
     }
     if (this.kills % 6 === 0 || e.kind === 'brute') {
-      const drop = { x: e.x, z: e.z, heal: this.hp < this.maxHP * 0.75 && this.random() < 0.6 };
+      const heal = this.hp < this.maxHP * 0.75 && this.random() < 0.6;
+      const drop = { x: e.x, z: e.z, heal, weapon: heal ? 0 : 1 + Math.floor(this.random() * (weapons.length - 1)) };
       bound(drop, RADIUS - 0.5);
       avoidProps(drop, 0.4);
       this.drops.push(drop);
@@ -459,7 +476,7 @@ export class Arena {
     bound(p, RADIUS);
     this.fire = Math.max(-dt, this.fire - dt);
     if ((input.fire || target) && this.fire <= 0) this.shoot();
-    const wave = waves[this.wave];
+    const wave = waveAt(this.wave);
     if (this.spawned < wave.pack.length && (this.timer -= dt) <= 0) {
       for (let i = 0; i < wave.batch && this.spawned < wave.pack.length; i++) this.spawnNext();
       this.timer += wave.interval;
@@ -474,12 +491,16 @@ export class Arena {
     this.drops = this.drops.filter(drop => {
       if (distance(p, drop) > 1.24 || (drop.heal && this.hp === this.maxHP)) return true;
       if (drop.heal) this.heal(25);
-      else this.refill(0.35);
-      this.emit('pickup', drop, { heal: drop.heal });
+      else {
+        this.owned[drop.weapon] = true;
+        this.ammo[drop.weapon] = weapons[drop.weapon].ammo;
+        if (!this.weapon) this.weapon = drop.weapon;
+      }
+      this.emit('pickup', drop, { heal: drop.heal, weapon: drop.weapon });
       return false;
     });
     if (this.hp <= 0) this.phase = 'lost';
     else if (!this.enemies.length && this.spawned === wave.pack.length)
-      this.phase = this.wave === waves.length - 1 ? 'won' : 'upgrade';
+      this.phase = 'upgrade';
   }
 }
